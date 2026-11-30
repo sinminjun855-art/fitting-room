@@ -32,6 +32,9 @@ final class BodySessionController: NSObject, ObservableObject {
   @Published var guideEditing = false
   @Published var guideLocked = false
   @Published var placeDetail: String?
+  @Published var photoPlaying = false
+  private var photoPoseNorm: [BodyJoint: CGPoint] = [:]
+  private var photoArkitNorm: [BodyJoint: CGPoint] = [:]
   private var lockHipMid = CGPoint(x: 0.5, y: 0.52)
   private var lockHipSpan: CGFloat = 0.12
   private var frameBusy = false
@@ -64,6 +67,9 @@ final class BodySessionController: NSObject, ObservableObject {
     _ = image
     wearMap = nil
     garmentTexture = nil
+    photoPlaying = false
+    photoPoseNorm = [:]
+    photoArkitNorm = [:]
     garmentEntity?.removeFromParent()
     garmentEntity = nil
   }
@@ -89,16 +95,15 @@ final class BodySessionController: NSObject, ObservableObject {
       return false
     }
     let bodies = frame.anchors.compactMap { $0 as? ARBodyAnchor }
-    guard let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first else {
-      placeDetail = "사진은 받아 두었습니다. 몸이 잡히는 즉시 붙입니다."
-      return false
+    if let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first {
+      updateGarment(bodyAnchor: body)
     }
-    updateGarment(bodyAnchor: body)
+    presentMovingPhoto()
     if garmentEntity != nil {
-      placeDetail = nil
+      placeDetail = "받은 사진이 모션을 따라 움직입니다."
       return true
     }
-    placeDetail = "사진은 저장됐습니다. 어깨와 골반 점이 보이는 순간 옷 구간을 붙입니다."
+    placeDetail = "사진은 받아 두었지만 아직 화면에 올리지 못했습니다."
     return false
   }
 
@@ -255,34 +260,100 @@ final class BodySessionController: NSObject, ObservableObject {
     } else {
       clearSkeleton()
     }
-    if guideLocked, arView.bounds.width > 2 {
-      liveNorm = followedNorm(viewport: arView.bounds.size)
+    if !guideEditing, arView.bounds.width > 2 {
+      if garmentTexture != nil, !photoPoseNorm.isEmpty {
+        liveNorm = motionNorm(viewport: arView.bounds.size)
+      } else if guideLocked {
+        liveNorm = followedNorm(viewport: arView.bounds.size)
+      }
     }
 
-    guard
-      let texture = garmentTexture,
-      let map = wearMap,
-      let frame = arView.session.currentFrame,
-      arView.bounds.width > 2
-    else { return }
+  }
+
+  /// 받은 사진 전체를 현재 화면 앞에 두고, 촬영 뒤 움직인 만큼만 픽셀을 옮긴다.
+  private func presentMovingPhoto() {
+    guard let texture = garmentTexture, let frame = arView.session.currentFrame, arView.bounds.width > 2 else { return }
     let viewport = arView.bounds.size
-    let mesh = WornFrameWarp.make(
-      joints: stable,
-      bodyAnchor: bodyAnchor,
+    let rest = restPose()
+    let current = motionPixels(viewport: viewport)
+    guard let mesh = WornFrameWarp.movingPhoto(
       frame: frame,
       viewport: viewport,
-      base: map,
       texture: texture,
-      category: category,
-      widthScale: widthScale,
-      lengthScale: lengthScale,
-      screenPoints: guidePixels(viewport: viewport)
-    )
-    guard let mesh else { return }
+      rest: rest,
+      current: current
+    ) else { return }
     garmentEntity?.removeFromParent()
     let anchor = ensureVideoAnchor()
     anchor.addChild(mesh)
     garmentEntity = mesh
+    photoPlaying = true
+  }
+
+  private func rememberMotionBaseline() {
+    let viewport = arView.bounds.size
+    guard viewport.width > 2 else { return }
+    if guideEditing {
+      photoPoseNorm = guideNorm
+    } else if guideLocked {
+      photoPoseNorm = followedNorm(viewport: viewport)
+    } else if let map = wearMap {
+      photoPoseNorm = map.guidePoints
+    }
+    photoArkitNorm = arkitNorm(viewport: viewport)
+  }
+
+  private func restPose() -> [BodyJoint: SIMD2<Float>] {
+    let source = photoPoseNorm.isEmpty ? (wearMap?.guidePoints ?? [:]) : photoPoseNorm
+    return source.mapValues { SIMD2(Float($0.x), Float($0.y)) }
+  }
+
+  private func motionNorm(viewport: CGSize) -> [BodyJoint: CGPoint] {
+    let now = arkitNorm(viewport: viewport)
+    var result: [BodyJoint: CGPoint] = [:]
+    let basePose = photoPoseNorm.isEmpty ? followedNorm(viewport: viewport) : photoPoseNorm
+    for (joint, base) in basePose {
+      var point = base
+      if let ref = photoArkitNorm[joint], let current = now[joint] {
+        let dx = current.x - ref.x
+        let dy = current.y - ref.y
+        if abs(dx) < 0.45, abs(dy) < 0.45 {
+          point = CGPoint(x: base.x + dx, y: base.y + dy)
+        }
+      }
+      result[joint] = CGPoint(x: min(0.98, max(0.02, point.x)), y: min(0.98, max(0.02, point.y)))
+    }
+    return result
+  }
+
+  private func motionPixels(viewport: CGSize) -> [BodyJoint: CGPoint] {
+    let norms = photoPoseNorm.isEmpty && garmentTexture == nil ? guidePixels(viewport: viewport) : motionNorm(viewport: viewport)
+    var pixels: [BodyJoint: CGPoint] = [:]
+    let source: [BodyJoint: CGPoint]
+    if photoPoseNorm.isEmpty {
+      source = guideLocked ? followedNorm(viewport: viewport) : guideNorm
+    } else {
+      source = norms
+    }
+    for (joint, norm) in source {
+      pixels[joint] = CGPoint(x: norm.x * viewport.width, y: norm.y * viewport.height)
+    }
+    return pixels
+  }
+
+  private func arkitNorm(viewport: CGSize) -> [BodyJoint: CGPoint] {
+    guard
+      let frame = arView.session.currentFrame,
+      let joints = latestJoints,
+      let bodyID = trackedBodyID,
+      let body = frame.anchors.compactMap({ $0 as? ARBodyAnchor }).first(where: { $0.identifier == bodyID })
+    else { return [:] }
+    var result: [BodyJoint: CGPoint] = [:]
+    for joint in BodyJoint.guideOrder {
+      guard let pixel = projectView(joints, body: body, joint: joint, frame: frame, viewport: viewport) else { continue }
+      result[joint] = CGPoint(x: pixel.x / viewport.width, y: pixel.y / viewport.height)
+    }
+    return result
   }
 
   /// 거울 프레임에 붙은 뼈는 버리고, 머리부터 발끝까지 정면인 몸만 고른다.
@@ -374,7 +445,9 @@ final class BodySessionController: NSObject, ObservableObject {
   }
 
   func capturePlacementFrame() -> (image: UIImage, map: WearUVMap)? {
-    snapshotCanvas()
+    guard let shot = snapshotCanvas() else { return nil }
+    rememberMotionBaseline()
+    return shot
   }
 
   func beginGuideEdit() {
@@ -637,12 +710,13 @@ extension BodySessionController: ARSessionDelegate {
       self.tickFPS()
       let bodies = (session.currentFrame?.anchors ?? anchors).compactMap { $0 as? ARBodyAnchor }
       let camera = session.currentFrame?.camera.transform
-      guard let body = self.chooseBody(bodies, camera: camera) else {
+      if let body = self.chooseBody(bodies, camera: camera) {
+        self.updateGarment(bodyAnchor: body)
+      } else {
         self.clearSkeleton()
         self.bodyDetected = false
-        return
       }
-      self.updateGarment(bodyAnchor: body)
+      self.presentMovingPhoto()
     }
   }
 
@@ -654,11 +728,9 @@ extension BodySessionController: ARSessionDelegate {
         self.latestJoints = nil
         self.trackedBodyID = nil
         self.lastTrackedAt = 0
+        self.bodyAnchorEntity?.removeFromParent()
         self.bodyAnchorEntity = nil
-        self.videoAnchor = nil
-        self.garmentEntity = nil
         self.stabilizer.reset()
-        self.arView.scene.anchors.removeAll()
       }
     }
   }

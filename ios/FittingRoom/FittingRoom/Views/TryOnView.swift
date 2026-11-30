@@ -6,6 +6,7 @@ struct TryOnView: View {
   @AppStorage("decartServer") private var wearServer = "https://192.168.0.102:5173"
   @State private var wearing = false
   @State private var note: String?
+  @State private var controlsOpen = false
 
   private var fit: FitResult? {
     guard let garment = store.selectedGarment, let size = store.selectedSize else { return nil }
@@ -15,7 +16,7 @@ struct TryOnView: View {
   var body: some View {
     ZStack {
       BodyARView(session: session).ignoresSafeArea()
-      if session.guideEditing || session.guideLocked {
+      if session.guideEditing || (session.guideLocked && !session.photoPlaying) {
         JointGuideOverlay(session: session)
       }
 
@@ -45,7 +46,8 @@ struct TryOnView: View {
 
         Spacer()
 
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
+          if controlsOpen {
           if !store.garments.isEmpty {
             Picker("옷", selection: Binding(
               get: { store.selectedGarmentId ?? "" },
@@ -101,9 +103,9 @@ struct TryOnView: View {
               .buttonStyle(.bordered)
           }
 
-          Text(session.guideLocked
-            ? "고정한 어깨 너비와 발 위치를 유지한 채 골반만 따라갑니다. 얼굴·손·맨살은 실시간 카메라입니다."
-            : "입히기 전에 점을 맞추세요. 어깨는 몸 안쪽, 발은 신발 위에 둔 뒤 고정합니다. 고정 전에는 호출하지 않습니다.")
+          Text(session.photoPlaying
+            ? "받은 사진 속 사람이 모션만큼 움직입니다. 촬영 때 맞춘 어깨와 발에서 출발합니다."
+            : "점을 맞춘 뒤 고정하세요. 그 사진이 그대로 움직입니다. 고정 전에는 호출하지 않습니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -113,6 +115,25 @@ struct TryOnView: View {
           if let detail = session.placeDetail, detail != note {
             Text(detail).font(.caption2).foregroundStyle(.secondary)
           }
+          }
+          HStack {
+            Button {
+              controlsOpen.toggle()
+            } label: {
+              Label(controlsOpen ? "설정 닫기" : "설정", systemImage: controlsOpen ? "chevron.down" : "chevron.up")
+            }
+            .buttonStyle(.bordered)
+            if !controlsOpen {
+              Button(session.guideEditing ? "다시" : "점 맞추기") { session.beginGuideEdit() }
+                .buttonStyle(.bordered)
+              Button("고정") { note = session.lockGuides() }
+                .buttonStyle(.borderedProminent)
+                .disabled(!session.guideEditing)
+              Button(wearing ? "입히는 중" : "입히기") { Task { await wearWithIkawn() } }
+                .buttonStyle(.borderedProminent)
+                .disabled(wearing || !session.guideLocked)
+            }
+          }
         }
         .padding()
         .frame(maxWidth: .infinity)
@@ -121,6 +142,9 @@ struct TryOnView: View {
     }
     .navigationTitle("입어보기")
     .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: session.guideEditing) { editing in
+      if editing { controlsOpen = false }
+    }
     .onAppear {
       session.start()
       applySelection(replaceImage: false)

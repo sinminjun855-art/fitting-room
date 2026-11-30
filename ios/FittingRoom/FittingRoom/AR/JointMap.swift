@@ -113,6 +113,25 @@ struct WearUVMap {
   var neck: SIMD2<Float>
   var head: SIMD2<Float>
 
+  var guidePoints: [BodyJoint: CGPoint] {
+    func point(_ uv: SIMD2<Float>) -> CGPoint { CGPoint(x: CGFloat(uv.x), y: CGFloat(uv.y)) }
+    return [
+      .leftShoulder: point(leftShoulder),
+      .rightShoulder: point(rightShoulder),
+      .leftHip: point(leftHip),
+      .rightHip: point(rightHip),
+      .leftElbow: point(leftElbow),
+      .rightElbow: point(rightElbow),
+      .leftHand: point(leftHand),
+      .rightHand: point(rightHand),
+      .leftKnee: point(leftKnee),
+      .rightKnee: point(rightKnee),
+      .leftFoot: point(leftFoot),
+      .rightFoot: point(rightFoot),
+      .neck: point(neck),
+      .head: point(head),
+    ]
+  }
 }
 
 /// 몸통에서 벗어난 관절은 그 프레임에서 버린다. 이전 위치를 붙잡아 두면 거울에 남는다.

@@ -65,6 +65,106 @@ enum WornFrameWarp {
     return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
   }
 
+  /// iKawn이 돌려준 사진 전체를, 촬영 당시 자세에서 현재 모션만큼만 움직여 보여 준다.
+  static func movingPhoto(
+    frame: ARFrame,
+    viewport: CGSize,
+    texture: TextureResource,
+    rest: [BodyJoint: SIMD2<Float>],
+    current: [BodyJoint: CGPoint]
+  ) -> ModelEntity? {
+    guard viewport.width > 2, viewport.height > 2 else { return nil }
+    var controls: [(uv: SIMD2<Float>, screen: SIMD2<Float>)] = []
+    for (joint, uv) in rest {
+      let pixel = current[joint] ?? CGPoint(x: CGFloat(uv.x) * viewport.width, y: CGFloat(uv.y) * viewport.height)
+      let screen = SIMD2(
+        Float(min(0.98, max(0.02, pixel.x / viewport.width))),
+        Float(min(0.98, max(0.02, pixel.y / viewport.height)))
+      )
+      controls.append((uv, screen))
+    }
+    let borders: [SIMD2<Float>] = [
+      SIMD2(0.02, 0.02), SIMD2(0.98, 0.02), SIMD2(0.02, 0.98), SIMD2(0.98, 0.98),
+      SIMD2(0.50, 0.02), SIMD2(0.50, 0.98), SIMD2(0.02, 0.50), SIMD2(0.98, 0.50),
+    ]
+    for uv in borders {
+      controls.append((uv, uv))
+    }
+    guard controls.count >= 4 else { return nil }
+
+    let columns = 12
+    let rows = 18
+    var positions: [SIMD3<Float>] = []
+    var uvs: [SIMD2<Float>] = []
+    var indices: [UInt32] = []
+    var ids: [[UInt32]] = []
+    for row in 0...rows {
+      let v = Float(row) / Float(rows)
+      var line: [UInt32] = []
+      for col in 0...columns {
+        let u = Float(col) / Float(columns)
+        let uv = SIMD2<Float>(u, v)
+        let placed = warp(uv, controls: controls)
+        let pixel = CGPoint(x: CGFloat(placed.x) * viewport.width, y: CGFloat(placed.y) * viewport.height)
+        guard let world = onPlane(frame: frame, viewport: viewport, point: pixel) else { return nil }
+        line.append(UInt32(positions.count))
+        positions.append(world)
+        uvs.append(SIMD2(u, 1 - v))
+      }
+      ids.append(line)
+    }
+    for row in 0..<rows {
+      for col in 0..<columns {
+        let a = ids[row][col]
+        let b = ids[row][col + 1]
+        let d = ids[row + 1][col]
+        let e = ids[row + 1][col + 1]
+        indices.append(contentsOf: [a, b, e, a, e, d])
+      }
+    }
+    return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
+  }
+
+  private static func warp(_ uv: SIMD2<Float>, controls: [(uv: SIMD2<Float>, screen: SIMD2<Float>)]) -> SIMD2<Float> {
+    var acc = SIMD2<Float>(repeating: 0)
+    var weight: Float = 0
+    for control in controls {
+      let distance = simd_distance(uv, control.uv)
+      let influence = 1 / (distance * distance + 0.0016)
+      acc += (control.screen - control.uv) * influence
+      weight += influence
+    }
+    guard weight > 0 else { return uv }
+    let moved = uv + acc / weight
+    return SIMD2(min(0.99, max(0.01, moved.x)), min(0.99, max(0.01, moved.y)))
+  }
+
+  private static func onPlane(frame: ARFrame, viewport: CGSize, point: CGPoint) -> SIMD3<Float>? {
+    let clamped = CGPoint(
+      x: min(viewport.width - 1, max(1, point.x)),
+      y: min(viewport.height - 1, max(1, point.y))
+    )
+    let camera = frame.camera.transform
+    let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
+    var plane = matrix_identity_float4x4
+    plane.columns.0 = camera.columns.0
+    plane.columns.1 = camera.columns.1
+    plane.columns.2 = camera.columns.2
+    let origin = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z) + forward * 1.2
+    plane.columns.3 = SIMD4<Float>(origin.x, origin.y, origin.z, 1)
+    if let hit = frame.camera.unprojectPoint(clamped, ontoPlane: plane, orientation: .portrait, viewportSize: viewport),
+       hit.x.isFinite, hit.y.isFinite, hit.z.isFinite {
+      return hit
+    }
+    let ndcX = Float(clamped.x / viewport.width) * 2 - 1
+    let ndcY = 1 - Float(clamped.y / viewport.height) * 2
+    let right = SIMD3<Float>(camera.columns.0.x, camera.columns.0.y, camera.columns.0.z)
+    let up = SIMD3<Float>(camera.columns.1.x, camera.columns.1.y, camera.columns.1.z)
+    let halfHeight: Float = 0.78
+    let halfWidth = halfHeight * Float(viewport.width / max(viewport.height, 1))
+    return origin + right * ndcX * halfWidth + up * ndcY * halfHeight
+  }
+
   private struct Quad {
     var topLeft: CGPoint
     var topRight: CGPoint
