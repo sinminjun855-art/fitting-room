@@ -163,8 +163,12 @@ struct TryOnView: View {
       return
     }
     let summary = FitCalculator.fitSummary(body: store.body, category: garment.category, size: size)
+    guard session.framingNote.hasPrefix("정면 전신") else {
+      note = session.framingNote + " 정면이 아니면 한 장도 보내지 않습니다."
+      return
+    }
     wearing = true
-    note = "\(summary). 가만히 서 주세요. 이 자세 한 장을 찍습니다."
+    note = "\(summary). 정면 한 장만 보냅니다."
     guard let shot = session.capturePlacementFrame(),
           let personJPEG = shot.image.jpegData(compressionQuality: 0.85)
     else {
@@ -184,7 +188,7 @@ struct TryOnView: View {
       let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
       let placed = session.applyWornFrame(
         image: worn,
-        map: WearUVMap.generatedPortrait(category: garment.category),
+        map: shot.map,
         category: garment.category,
         widthScale: result.widthScale,
         lengthScale: length

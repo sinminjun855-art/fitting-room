@@ -62,29 +62,6 @@ struct WearUVMap {
   var neck: SIMD2<Float>
   var head: SIMD2<Float>
 
-  /// iKawn이 돌려준 전신 사진에서 옷이 있는 구간. 카메라 프레임의 관절 좌표와 섞지 않는다.
-  static func generatedPortrait(category: GarmentCategory) -> WearUVMap {
-    let top: Float = category == .bottom ? 0.46 : 0.18
-    let hip: Float = category == .bottom ? 0.62 : (category == .dress ? 0.58 : 0.50)
-    let knee: Float = 0.74
-    let foot: Float = 0.93
-    return WearUVMap(
-      leftShoulder: SIMD2(0.30, top),
-      rightShoulder: SIMD2(0.70, top),
-      leftHip: SIMD2(0.36, hip),
-      rightHip: SIMD2(0.64, hip),
-      leftElbow: SIMD2(0.16, top + 0.14),
-      rightElbow: SIMD2(0.84, top + 0.14),
-      leftHand: SIMD2(0.08, top + 0.30),
-      rightHand: SIMD2(0.92, top + 0.30),
-      leftKnee: SIMD2(0.40, knee),
-      rightKnee: SIMD2(0.60, knee),
-      leftFoot: SIMD2(0.40, foot),
-      rightFoot: SIMD2(0.60, foot),
-      neck: SIMD2(0.50, max(0.08, top - 0.05)),
-      head: SIMD2(0.50, max(0.03, top - 0.12))
-    )
-  }
 }
 
 /// 거울·바닥으로 튄 관절은 따라가지 않고, 마지막 정상 위치를 유지한다.
@@ -128,8 +105,6 @@ struct RigStabilizer {
       let upright = verticallyPlausible(joint, position, hip: hip)
       if nearBody && upright {
         accepted.positions[joint] = position
-      } else if let kept = previous[joint] {
-        accepted.positions[joint] = kept
       }
     }
     let normalized = rescale(accepted)
@@ -178,13 +153,9 @@ struct RigStabilizer {
         continue
       }
       if simd_length(position - prev) > 0.12 {
-        held.positions[joint] = prev
-      } else {
-        held.positions[joint] = prev + (position - prev) * 0.5
+        continue
       }
-    }
-    for (joint, position) in previous where held.positions[joint] == nil {
-      held.positions[joint] = position
+      held.positions[joint] = prev + (position - prev) * 0.5
     }
     previous = held.positions
     return held

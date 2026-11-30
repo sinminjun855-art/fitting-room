@@ -10,7 +10,7 @@ struct MeasureView: View {
     ZStack {
       BodyARView(session: session).ignoresSafeArea()
       VStack {
-        Text(estimate?.guide ?? "전신이 나오게 서면 어깨·팔·다리를 추정합니다. 둘레는 추정하지 않습니다.")
+        Text(session.framingNote)
           .padding()
           .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
           .padding()

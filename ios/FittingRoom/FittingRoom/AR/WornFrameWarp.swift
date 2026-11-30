@@ -33,7 +33,7 @@ enum WornFrameWarp {
       guard addGrid(shirt, projector, &positions, &uvs, &indices) else { return nil }
       addRibbon(
         points: chain(projector, .leftShoulder, .leftElbow, .leftHand),
-        uvs: [base.leftShoulder, base.leftElbow, base.leftHand],
+        uvs: [base.leftShoulder, base.leftElbow, mix2(base.leftElbow, base.leftHand, 0.42)],
         halfWidth: half,
         projector: projector,
         positions: &positions,
@@ -42,7 +42,7 @@ enum WornFrameWarp {
       )
       addRibbon(
         points: chain(projector, .rightShoulder, .rightElbow, .rightHand),
-        uvs: [base.rightShoulder, base.rightElbow, base.rightHand],
+        uvs: [base.rightShoulder, base.rightElbow, mix2(base.rightElbow, base.rightHand, 0.42)],
         halfWidth: half,
         projector: projector,
         positions: &positions,
@@ -56,29 +56,6 @@ enum WornFrameWarp {
     }
 
     return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
-  }
-
-  /// 관절 메시가 실패해도 입은 사진의 옷 구간을 카메라 앞에 보여 준다.
-  static func billboard(frame: ARFrame, texture: TextureResource, category: GarmentCategory) -> ModelEntity? {
-    let camera = frame.camera.transform
-    let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
-    let right = simd_normalize(SIMD3<Float>(camera.columns.0.x, camera.columns.0.y, camera.columns.0.z))
-    let up = simd_normalize(SIMD3<Float>(camera.columns.1.x, camera.columns.1.y, camera.columns.1.z))
-    let center = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z) + forward * 1.05
-    let halfW: Float = 0.24
-    let halfH: Float = category == .bottom ? 0.30 : 0.28
-    let band = WearUVMap.generatedPortrait(category: category)
-    return entity(
-      positions: [
-        center - right * halfW + up * halfH,
-        center + right * halfW + up * halfH,
-        center + right * halfW - up * halfH,
-        center - right * halfW - up * halfH,
-      ],
-      uvs: [band.leftShoulder, band.rightShoulder, band.rightHip, band.leftHip],
-      indices: [0, 1, 2, 0, 2, 3],
-      texture: texture
-    )
   }
 
   private struct Quad {
@@ -196,8 +173,8 @@ enum WornFrameWarp {
     _ uvs: inout [SIMD2<Float>],
     _ indices: inout [UInt32]
   ) -> Bool {
-    let rows = 4
-    let cols = 4
+    let rows = 8
+    let cols = 6
     var ids: [[UInt32]] = []
     for row in 0...rows {
       let v = CGFloat(row) / CGFloat(rows)
@@ -276,9 +253,10 @@ enum WornFrameWarp {
     _ middle: BodyJoint,
     _ lower: BodyJoint
   ) -> [CGPoint] {
-    guard let a = projector.screen(upper), let c = projector.screen(lower) else { return [] }
-    let b = projector.screen(middle) ?? mix(a, c, 0.5)
-    return [a, b, c]
+    guard let a = projector.screen(upper), let hand = projector.screen(lower) else { return [] }
+    let b = projector.screen(middle) ?? mix(a, hand, 0.5)
+    let forearm = mix(b, hand, 0.42)
+    return [a, b, forearm]
   }
 
   private static func shoulderSpan(_ projector: Projector) -> CGFloat? {

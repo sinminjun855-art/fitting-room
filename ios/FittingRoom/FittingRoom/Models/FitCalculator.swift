@@ -59,7 +59,7 @@ enum FitCalculator {
     if !changes.isEmpty {
       order += " Make \(changes.joined(separator: " and "))."
     }
-    order += " Preserve the face, hair, hands, bare skin, pose, body shape, lighting, and background."
+    order += " Keep the person the same size and in the same place in the frame. Preserve the face, hair, hands, bare skin, pose, body shape, lighting, and background."
     if order.count > 500 { return String(order.prefix(500)) }
     return order
   }

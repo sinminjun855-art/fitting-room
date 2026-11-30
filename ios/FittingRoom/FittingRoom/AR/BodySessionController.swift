@@ -11,6 +11,7 @@ final class BodySessionController: NSObject, ObservableObject {
   @Published var fps: Double = 0
   @Published var unsupported = false
   @Published var showSkeleton = false
+  @Published var framingNote = "머리부터 발끝까지, 거울 속 정면이 나오게 서 주세요."
   @Published private(set) var latestJoints: JointSnapshot?
 
   private var bodyAnchorEntity: AnchorEntity?
@@ -73,7 +74,7 @@ final class BodySessionController: NSObject, ObservableObject {
     guard setWornImage(image) else { return false }
     guard let frame = arView.session.currentFrame else { return false }
     let bodies = frame.anchors.compactMap { $0 as? ARBodyAnchor }
-    guard let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first else { return false }
+    guard let body = chooseBody(bodies, camera: frame.camera.transform) else { return false }
     updateGarment(bodyAnchor: body)
     return garmentEntity != nil
   }
@@ -121,7 +122,7 @@ final class BodySessionController: NSObject, ObservableObject {
   private func snapshotCanvas() -> (image: UIImage, map: WearUVMap)? {
     guard
       let frame = arView.session.currentFrame,
-      let body = frame.anchors.compactMap({ $0 as? ARBodyAnchor }).first,
+      let body = chooseBody(frame.anchors.compactMap { $0 as? ARBodyAnchor }, camera: frame.camera.transform),
       let joints = JointSnapshot.from(bodyAnchor: body)
     else { return nil }
     let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
@@ -260,7 +261,7 @@ final class BodySessionController: NSObject, ObservableObject {
       category: category,
       widthScale: widthScale,
       lengthScale: lengthScale
-    ) ?? WornFrameWarp.billboard(frame: frame, texture: texture, category: category)
+    )
     guard let mesh else { return }
     garmentEntity?.removeFromParent()
     let anchor = ensureVideoAnchor()
@@ -268,41 +269,100 @@ final class BodySessionController: NSObject, ObservableObject {
     garmentEntity = mesh
   }
 
-  /// 후면 카메라는 거울을 본다. 카메라를 정면으로 보는 거울 속 사람을 사용자로 둔다.
+  /// 거울 프레임에 붙은 뼈는 버리고, 머리부터 발끝까지 정면인 몸만 고른다.
   func chooseBody(_ bodies: [ARBodyAnchor], camera: simd_float4x4?) -> ARBodyAnchor? {
-    guard !bodies.isEmpty else { return nil }
-    let best = bodies.min { score($0, camera: camera) < score($1, camera: camera) }
-    guard let best, score(best, camera: camera) < 40 else { return nil }
-    if let id = trackedBodyID, let current = bodies.first(where: { $0.identifier == id }) {
-      if best.identifier != id, score(best, camera: camera) + 0.75 < score(current, camera: camera) {
-        stabilizer.reset()
-        trackedBodyID = best.identifier
-        lastTrackedAt = CACurrentMediaTime()
-        return best
-      }
-      lastTrackedAt = CACurrentMediaTime()
-      return current
-    }
-    if trackedBodyID != nil, CACurrentMediaTime() - lastTrackedAt < 0.35 {
+    guard let frame = arView.session.currentFrame, arView.bounds.width > 2 else {
+      framingNote = "카메라가 아직 없습니다."
       return nil
     }
+    let viewport = arView.bounds.size
+    var valid: [(ARBodyAnchor, Float)] = []
+    var rejection = "머리부터 발끝까지, 거울 속 정면이 나오게 서 주세요."
+    for body in bodies {
+      guard let joints = JointSnapshot.from(bodyAnchor: body) else { continue }
+      let check = frameCheck(body: body, joints: joints, frame: frame, viewport: viewport, camera: camera)
+      if check.ok, let span = check.span {
+        valid.append((body, span))
+      } else {
+        rejection = check.note
+      }
+    }
+    guard let best = valid.max(by: { $0.1 < $1.1 })?.0 else {
+      framingNote = rejection
+      return nil
+    }
+    framingNote = "정면 전신이 잡혔습니다. 이 상태에서 한 장만 보냅니다."
+    if trackedBodyID != best.identifier {
+      stabilizer.reset()
+      trackedBodyID = best.identifier
+    }
+    lastTrackedAt = CACurrentMediaTime()
     return best
   }
 
-  /// 낮을수록 우선. 가까운 등보다, 거울에 비친 정면을 고른다.
-  private func score(_ body: ARBodyAnchor, camera: simd_float4x4?) -> Float {
-    guard let camera else { return 1 }
-    let cam = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
-    let cameraForward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
-    let hip = SIMD3<Float>(body.transform.columns.3.x, body.transform.columns.3.y, body.transform.columns.3.z)
-    let toBody = hip - cam
-    let distance = simd_length(toBody)
-    if distance < 0.35 || distance > 6.5 { return 99 }
-    if simd_dot(simd_normalize(toBody), cameraForward) < 0.2 { return 90 }
-    let chest = simd_normalize(-SIMD3<Float>(body.transform.columns.2.x, body.transform.columns.2.y, body.transform.columns.2.z))
-    let facingCamera = simd_dot(chest, simd_normalize(cam - hip))
-    if facingCamera < 0.05 { return 28 + distance }
-    return distance * 0.25 - facingCamera * 3
+  private func frameCheck(
+    body: ARBodyAnchor,
+    joints: JointSnapshot,
+    frame: ARFrame,
+    viewport: CGSize,
+    camera: simd_float4x4?
+  ) -> (ok: Bool, note: String, span: Float?) {
+    func screen(_ joint: BodyJoint) -> CGPoint? {
+      guard let local = joints.point(joint) else { return nil }
+      let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
+      let point = frame.camera.projectPoint(
+        SIMD3(world.x, world.y, world.z),
+        orientation: .portrait,
+        viewportSize: viewport
+      )
+      guard point.x.isFinite, point.y.isFinite else { return nil }
+      return point
+    }
+    guard
+      let head = screen(.head),
+      let leftShoulder = screen(.leftShoulder),
+      let rightShoulder = screen(.rightShoulder),
+      let leftHip = screen(.leftHip),
+      let rightHip = screen(.rightHip),
+      let leftFoot = screen(.leftFoot),
+      let rightFoot = screen(.rightFoot)
+    else {
+      return (false, "머리, 어깨, 골반, 발이 모두 보여야 합니다. 거울 테두리가 아니라 사람 전신을 비추세요.", nil)
+    }
+    let shoulderY = (leftShoulder.y + rightShoulder.y) / 2
+    let hipY = (leftHip.y + rightHip.y) / 2
+    let footY = max(leftFoot.y, rightFoot.y)
+    let shoulderWidth = hypot(rightShoulder.x - leftShoulder.x, rightShoulder.y - leftShoulder.y)
+    let span = footY - head.y
+    if head.y > shoulderY - 8 || shoulderY > hipY - 12 || hipY > footY - 20 {
+      return (false, "관절 순서가 사람이 아닙니다. 거울 테두리에 붙은 점은 무시합니다.", nil)
+    }
+    if head.y < viewport.height * 0.02 || footY > viewport.height * 0.98 {
+      return (false, "머리나 발이 화면 밖으로 잘렸습니다. 폰을 움직여 전신을 넣으세요.", nil)
+    }
+    if span < viewport.height * 0.62 {
+      return (false, "사람이 화면에서 너무 작거나 하체만 보입니다. 머리부터 발끝까지 키우세요.", nil)
+    }
+    if shoulderWidth < viewport.width * 0.12 || shoulderWidth > viewport.width * 0.62 {
+      return (false, "어깨 폭이 사람 비율이 아닙니다. 거울 프레임이 아니라 몸을 비추세요.", nil)
+    }
+    guard let left = joints.point(.leftShoulder), let right = joints.point(.rightShoulder) else {
+      return (false, "어깨를 읽지 못했습니다.", nil)
+    }
+    let shoulderMeters = simd_length(right - left)
+    if shoulderMeters < 0.22 || shoulderMeters > 0.62 {
+      return (false, "어깨 간격이 비정상입니다. 거울면이 아니라 사람 몸에 점이 있어야 합니다.", nil)
+    }
+    if let camera {
+      let cam = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
+      let hip = SIMD3<Float>(body.transform.columns.3.x, body.transform.columns.3.y, body.transform.columns.3.z)
+      let chest = simd_normalize(-SIMD3<Float>(body.transform.columns.2.x, body.transform.columns.2.y, body.transform.columns.2.z))
+      let facing = simd_dot(chest, simd_normalize(cam - hip))
+      if facing < 0.35 {
+        return (false, "정면이 아닙니다. 거울 속 가슴이 카메라를 보게 돌아서세요.", nil)
+      }
+    }
+    return (true, "정면 전신", Float(span))
   }
 
   func capturePlacementFrame() -> (image: UIImage, map: WearUVMap)? {
@@ -362,7 +422,11 @@ extension BodySessionController: ARSessionDelegate {
       self.tickFPS()
       let bodies = (session.currentFrame?.anchors ?? anchors).compactMap { $0 as? ARBodyAnchor }
       let camera = session.currentFrame?.camera.transform
-      guard let body = self.chooseBody(bodies, camera: camera) else { return }
+      guard let body = self.chooseBody(bodies, camera: camera) else {
+        self.clearSkeleton()
+        self.bodyDetected = false
+        return
+      }
       self.updateGarment(bodyAnchor: body)
     }
   }
