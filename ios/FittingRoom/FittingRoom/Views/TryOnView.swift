@@ -91,7 +91,7 @@ struct TryOnView: View {
               .buttonStyle(.bordered)
           }
 
-          Text("얼굴·손·맨살은 실시간 카메라입니다. Decart 영상은 옷이 덮는 구간만 유지하고, 관절이 거울이나 바닥으로 튀면 그 프레임은 버립니다.")
+          Text("폰 후면이 거울을 보게 두세요. 거울에 비친 정면을 사용자로 따라갑니다. 얼굴·손·맨살은 실시간 카메라이고, 옷 구간만 고정됩니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)

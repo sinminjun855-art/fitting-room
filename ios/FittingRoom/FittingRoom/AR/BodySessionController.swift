@@ -253,30 +253,41 @@ final class BodySessionController: NSObject, ObservableObject {
     garmentEntity = mesh
   }
 
-  /// 거울 속 사람은 다른 바디로 잡힌다. 지금 따라가던 몸만 유지한다.
+  /// 후면 카메라는 거울을 본다. 카메라를 정면으로 보는 거울 속 사람을 사용자로 둔다.
   func chooseBody(_ bodies: [ARBodyAnchor], camera: simd_float4x4?) -> ARBodyAnchor? {
+    guard !bodies.isEmpty else { return nil }
+    let best = bodies.min { score($0, camera: camera) < score($1, camera: camera) }
+    guard let best, score(best, camera: camera) < 40 else { return nil }
     if let id = trackedBodyID, let current = bodies.first(where: { $0.identifier == id }) {
+      if best.identifier != id, score(best, camera: camera) + 0.75 < score(current, camera: camera) {
+        stabilizer.reset()
+        trackedBodyID = best.identifier
+        lastTrackedAt = CACurrentMediaTime()
+        return best
+      }
       lastTrackedAt = CACurrentMediaTime()
       return current
     }
-    if trackedBodyID != nil, CACurrentMediaTime() - lastTrackedAt < 0.5 {
+    if trackedBodyID != nil, CACurrentMediaTime() - lastTrackedAt < 0.35 {
       return nil
     }
-    let best = bodies.min { score($0, camera: camera) < score($1, camera: camera) }
-    guard let best, score(best, camera: camera) < 8 else { return nil }
     return best
   }
 
+  /// 낮을수록 우선. 가까운 등보다, 거울에 비친 정면을 고른다.
   private func score(_ body: ARBodyAnchor, camera: simd_float4x4?) -> Float {
     guard let camera else { return 1 }
     let cam = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
-    let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
+    let cameraForward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
     let hip = SIMD3<Float>(body.transform.columns.3.x, body.transform.columns.3.y, body.transform.columns.3.z)
-    let to = hip - cam
-    let distance = simd_length(to)
-    if distance < 0.4 || distance > 5.5 { return 99 }
-    if simd_dot(simd_normalize(to), forward) < 0.35 { return 90 }
-    return distance
+    let toBody = hip - cam
+    let distance = simd_length(toBody)
+    if distance < 0.35 || distance > 6.5 { return 99 }
+    if simd_dot(simd_normalize(toBody), cameraForward) < 0.2 { return 90 }
+    let chest = simd_normalize(-SIMD3<Float>(body.transform.columns.2.x, body.transform.columns.2.y, body.transform.columns.2.z))
+    let facingCamera = simd_dot(chest, simd_normalize(cam - hip))
+    if facingCamera < 0.05 { return 28 + distance }
+    return distance * 0.25 - facingCamera * 3
   }
 
   func capturePlacementFrame() -> (image: UIImage, map: WearUVMap)? {
@@ -334,7 +345,7 @@ extension BodySessionController: ARSessionDelegate {
   nonisolated func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
     Task { @MainActor in
       self.tickFPS()
-      let bodies = anchors.compactMap { $0 as? ARBodyAnchor }
+      let bodies = (session.currentFrame?.anchors ?? anchors).compactMap { $0 as? ARBodyAnchor }
       let camera = session.currentFrame?.camera.transform
       guard let body = self.chooseBody(bodies, camera: camera) else { return }
       self.updateGarment(bodyAnchor: body)
