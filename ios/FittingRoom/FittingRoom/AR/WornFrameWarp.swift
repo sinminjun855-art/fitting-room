@@ -65,28 +65,29 @@ enum WornFrameWarp {
     return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
   }
 
-  /// iKawn이 돌려준 사진 전체를, 촬영 당시 자세에서 현재 모션만큼만 움직여 보여 준다.
+  /// 받은 사진은 화면과 1:1로 두고, 몸 전체 이동은 따르되 부위별 변형은 작게 제한한다.
   static func movingPhoto(
     frame: ARFrame,
     viewport: CGSize,
     texture: TextureResource,
     rest: [BodyJoint: SIMD2<Float>],
-    current: [BodyJoint: CGPoint]
+    current: [BodyJoint: CGPoint],
+    category: GarmentCategory
   ) -> ModelEntity? {
     guard viewport.width > 2, viewport.height > 2 else { return nil }
-    var controls: [(uv: SIMD2<Float>, screen: SIMD2<Float>)] = []
+    var controls: [(joint: BodyJoint, uv: SIMD2<Float>, screen: SIMD2<Float>)] = []
     for (joint, uv) in rest {
       let pixel = current[joint] ?? CGPoint(x: CGFloat(uv.x) * viewport.width, y: CGFloat(uv.y) * viewport.height)
       let screen = SIMD2(
-        Float(min(1.2, max(-0.2, pixel.x / viewport.width))),
-        Float(min(1.2, max(-0.2, pixel.y / viewport.height)))
+        Float(min(1.15, max(-0.15, pixel.x / viewport.width))),
+        Float(min(1.15, max(-0.15, pixel.y / viewport.height)))
       )
-      controls.append((uv, screen))
+      controls.append((joint, uv, screen))
     }
     guard controls.count >= 4 else { return nil }
 
-    let columns = 12
-    let rows = 18
+    let columns = 16
+    let rows = 24
     var positions: [SIMD3<Float>] = []
     var uvs: [SIMD2<Float>] = []
     var indices: [UInt32] = []
@@ -97,7 +98,7 @@ enum WornFrameWarp {
       for col in 0...columns {
         let u = Float(col) / Float(columns)
         let uv = SIMD2<Float>(u, v)
-        let placed = warp(uv, controls: controls)
+        let placed = warp(uv, controls: controls, category: category)
         line.append(UInt32(positions.count))
         positions.append(cameraPoint(placed.x, placed.y, projection: frame.camera.projectionMatrix(
           for: .portrait,
@@ -121,34 +122,63 @@ enum WornFrameWarp {
     return entity(positions: positions, uvs: uvs, indices: indices, texture: texture, transparent: true)
   }
 
-  /// 각 픽셀은 가장 가까운 사용자 점만 따라간다. 오른발은 오른발 점의 이동만 받는다.
-  private static func warp(_ uv: SIMD2<Float>, controls: [(uv: SIMD2<Float>, screen: SIMD2<Float>)]) -> SIMD2<Float> {
-    var best = controls[0]
-    var second = controls[0]
-    var bestDistance = Float.greatestFiniteMagnitude
-    var secondDistance = Float.greatestFiniteMagnitude
-    for control in controls {
-      let distance = simd_distance(uv, control.uv)
-      if distance < bestDistance {
-        second = best
-        secondDistance = bestDistance
-        best = control
-        bestDistance = distance
-      } else if distance < secondDistance {
-        second = control
-        secondDistance = distance
-      }
+  /// 사진 전체가 몸통과 함께 움직이고, 관절 차이는 화면의 9%까지만 더한다.
+  private static func warp(
+    _ uv: SIMD2<Float>,
+    controls: [(joint: BodyJoint, uv: SIMD2<Float>, screen: SIMD2<Float>)],
+    category: GarmentCategory
+  ) -> SIMD2<Float> {
+    let drivers = controls.filter { drives($0.joint, category: category) }
+    let used = drivers.count >= 3 ? drivers : controls
+    let torsoPoints = used.filter { isTorso($0.joint, category: category) }
+    let anchors = torsoPoints.isEmpty ? used : torsoPoints
+    var torso = SIMD2<Float>(repeating: 0)
+    for item in anchors {
+      torso += item.screen - item.uv
     }
-    let nearest = best.screen - best.uv
-    let other = second.screen - second.uv
-    let share = secondDistance / max(bestDistance + secondDistance, 0.0001)
-    let delta = nearest * share + other * (1 - share)
-    return uv + delta
+    torso /= Float(anchors.count)
+
+    var weight: Float = 0
+    var residual = SIMD2<Float>(repeating: 0)
+    let limit: Float = 0.09
+    for item in used {
+      var local = (item.screen - item.uv) - torso
+      let localLength = simd_length(local)
+      if localLength > limit {
+        local *= limit / localLength
+      }
+      let distance = simd_distance(uv, item.uv)
+      let influence = 1 / (distance * distance + 0.0025)
+      residual += local * influence
+      weight += influence
+    }
+    if weight > 0 {
+      residual /= weight
+    }
+    return uv + torso + residual
   }
 
-  /// 화면보다 크게 깔아 카메라가 가장자리로 비치지 않게 한다. 좌표는 카메라 로컬이다.
+  private static func drives(_ joint: BodyJoint, category: GarmentCategory) -> Bool {
+    switch category {
+    case .bottom:
+      return [.hips, .leftHip, .rightHip, .leftKnee, .rightKnee, .leftFoot, .rightFoot].contains(joint)
+    case .dress:
+      return joint != .head && joint != .spine7
+    default:
+      return [.neck, .leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftHand, .rightHand, .hips, .leftHip, .rightHip].contains(joint)
+    }
+  }
+
+  private static func isTorso(_ joint: BodyJoint, category: GarmentCategory) -> Bool {
+    if category == .bottom {
+      return joint == .hips || joint == .leftHip || joint == .rightHip
+    }
+    return joint == .neck || joint == .leftShoulder || joint == .rightShoulder || joint == .leftHip || joint == .rightHip || joint == .hips
+  }
+
+  /// 받은 사진의 픽셀이 촬영 화면과 같은 자리에 있게 한다. 좌표는 카메라 로컬이다.
   private static func cameraPoint(_ sx: Float, _ sy: Float, projection: simd_float4x4) -> SIMD3<Float> {
-    let cover: Float = 1.28
+    let cover: Float = 1
     let depth: Float = 0.55
     let ndcX = (sx * 2 - 1) * cover
     let ndcY = (1 - sy * 2) * cover
