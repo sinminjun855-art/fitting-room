@@ -35,6 +35,8 @@ final class BodySessionController: NSObject, ObservableObject {
   @Published var photoPlaying = false
   private var photoPoseNorm: [BodyJoint: CGPoint] = [:]
   private var photoArkitNorm: [BodyJoint: CGPoint] = [:]
+  /// 고정한 순간 ARKit이 본 각 부위. 이후 점은 이 자리에서 그 관절이 움직인 만큼만 이동한다.
+  private var boundArkitNorm: [BodyJoint: CGPoint] = [:]
   private var capturedPerson: UIImage?
   private var trackingJoints: JointSnapshot?
   private var lockHipMid = CGPoint(x: 0.5, y: 0.52)
@@ -72,6 +74,7 @@ final class BodySessionController: NSObject, ObservableObject {
     photoPlaying = false
     photoPoseNorm = [:]
     photoArkitNorm = [:]
+    boundArkitNorm = [:]
     garmentEntity?.removeFromParent()
     garmentEntity = nil
   }
@@ -102,7 +105,7 @@ final class BodySessionController: NSObject, ObservableObject {
     }
     presentMovingPhoto()
     if garmentEntity != nil {
-      placeDetail = "받은 사진을 그대로 띄우고, 각 부위가 관절을 따라 움직입니다."
+      placeDetail = "받은 사진을 그대로 띄우고, 맞춘 점이 그 부위의 움직임을 따라갑니다."
       return true
     }
     placeDetail = "사진은 받아 두었지만 아직 화면에 올리지 못했습니다."
@@ -121,8 +124,8 @@ final class BodySessionController: NSObject, ObservableObject {
       garmentTexture = nil
       return false
     }
-    let prepared = fromIkawn ? rotateCounterClockwise(image) : image
-    guard let cgImage = rasterized(prepared, opaque: true) else {
+    _ = fromIkawn
+    guard let cgImage = rasterized(image, opaque: true) else {
       garmentTexture = nil
       return false
     }
@@ -132,20 +135,6 @@ final class BodySessionController: NSObject, ObservableObject {
     }
     garmentTexture = texture
     return true
-  }
-
-  /// 받은 사진은 화면에서 시계 방향으로 90도 돌아가 있다. 픽셀을 되돌려 둔다.
-  private func rotateCounterClockwise(_ image: UIImage) -> UIImage {
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    format.opaque = true
-    let size = CGSize(width: image.size.height, height: image.size.width)
-    let renderer = UIGraphicsImageRenderer(size: size, format: format)
-    return renderer.image { ctx in
-      ctx.cgContext.translateBy(x: 0, y: size.height)
-      ctx.cgContext.rotate(by: -.pi / 2)
-      image.draw(in: CGRect(x: 0, y: 0, width: image.size.width, height: image.size.height))
-    }
   }
 
   /// 받은 JPEG의 방향을 픽셀에 구워서 RealityKit이 그대로 붙이게 한다.
@@ -339,11 +328,7 @@ final class BodySessionController: NSObject, ObservableObject {
     for (joint, base) in basePose {
       var point = base
       if let ref = photoArkitNorm[joint], let current = now[joint] {
-        let dx = current.x - ref.x
-        let dy = current.y - ref.y
-        if abs(dx) < 0.45, abs(dy) < 0.45 {
-          point = CGPoint(x: base.x + dx, y: base.y + dy)
-        }
+        point = CGPoint(x: base.x + (current.x - ref.x), y: base.y + (current.y - ref.y))
       }
       result[joint] = CGPoint(x: min(0.98, max(0.02, point.x)), y: min(0.98, max(0.02, point.y)))
     }
@@ -483,8 +468,9 @@ final class BodySessionController: NSObject, ObservableObject {
     }
     guideEditing = true
     guideLocked = false
+    boundArkitNorm = [:]
     showSkeleton = false
-    placeDetail = "어깨는 몸 안쪽, 발은 신발 위로 옮긴 뒤 고정하세요. 고정 전에는 사진을 보내지 않습니다."
+    placeDetail = "점을 그 부위 위에 두고 고정하세요. 고정한 점이 그 부위로 기억됩니다."
   }
 
   @discardableResult
@@ -504,10 +490,11 @@ final class BodySessionController: NSObject, ObservableObject {
     let hip = hipMetrics(left: guideNorm[.leftHip] ?? CGPoint(x: 0.44, y: 0.52), right: guideNorm[.rightHip] ?? CGPoint(x: 0.56, y: 0.52), viewport: arView.bounds.size)
     lockHipMid = hip.mid
     lockHipSpan = max(0.02, hip.span)
+    boundArkitNorm = arkitNorm(viewport: arView.bounds.size)
     guideLocked = true
     guideEditing = false
     liveNorm = guideNorm
-    let message = "점을 고정했습니다. 몸은 골반을 따라 움직이고, 어깨 너비와 발 위치는 지금 간격으로 유지됩니다."
+    let message = "맞춘 점을 그 부위로 기억했습니다. 오른발은 오른발 움직임을 따라갑니다."
     placeDetail = message
     return message
   }
@@ -587,17 +574,22 @@ final class BodySessionController: NSObject, ObservableObject {
     return pixels
   }
 
+  /// 사용자가 맞춘 점이 그 부위다. ARKit 관절의 화면 이동만 그 점에 더한다.
   private func followedNorm(viewport: CGSize) -> [BodyJoint: CGPoint] {
     guard guideLocked else { return [:] }
-    let hip = projectedHipMetrics(viewport: viewport)
-    let mid = hip?.mid ?? lockHipMid
-    let span = hip?.span ?? lockHipSpan
-    let scale = min(1.35, max(0.72, span / max(lockHipSpan, 0.02)))
+    let now = arkitNorm(viewport: viewport)
+    if boundArkitNorm.isEmpty, !now.isEmpty {
+      boundArkitNorm = now
+    }
     var result: [BodyJoint: CGPoint] = [:]
-    for (joint, norm) in guideNorm {
+    for (joint, pin) in guideNorm {
+      var point = pin
+      if let ref = boundArkitNorm[joint], let current = now[joint] {
+        point = CGPoint(x: pin.x + (current.x - ref.x), y: pin.y + (current.y - ref.y))
+      }
       result[joint] = CGPoint(
-        x: min(0.98, max(0.02, mid.x + (norm.x - lockHipMid.x) * scale)),
-        y: min(0.98, max(0.02, mid.y + (norm.y - lockHipMid.y) * scale))
+        x: min(0.98, max(0.02, point.x)),
+        y: min(0.98, max(0.02, point.y))
       )
     }
     return result
