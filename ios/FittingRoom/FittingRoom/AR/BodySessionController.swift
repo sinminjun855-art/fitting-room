@@ -22,6 +22,8 @@ final class BodySessionController: NSObject, ObservableObject {
   private var frameTimes: [CFTimeInterval] = []
   private var skeletonDots: [ModelEntity] = []
   private var trackedBodyID: UUID?
+  private var wearMap: WearUVMap?
+  private var stabilizer = RigStabilizer()
 
   func start() {
     guard ARBodyTrackingConfiguration.isSupported else {
@@ -33,7 +35,7 @@ final class BodySessionController: NSObject, ObservableObject {
     arView.renderOptions.insert(.disableDepthOfField)
 
     let config = ARBodyTrackingConfiguration()
-    config.automaticSkeletonScaleEstimationEnabled = true
+    config.automaticSkeletonScaleEstimationEnabled = false
     config.isAutoFocusEnabled = true
     arView.session.delegate = self
     arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
@@ -47,6 +49,21 @@ final class BodySessionController: NSObject, ObservableObject {
     self.category = category
     self.widthScale = max(0.82, min(1.45, widthScale))
     self.lengthScale = max(0.85, min(1.35, lengthScale))
+    wearMap = nil
+    setWornImage(image)
+  }
+
+  func applyWornFrame(
+    image: UIImage,
+    map: WearUVMap,
+    category: GarmentCategory,
+    widthScale: Float,
+    lengthScale: Float
+  ) {
+    self.category = category
+    self.widthScale = max(0.82, min(1.45, widthScale))
+    self.lengthScale = max(0.85, min(1.35, lengthScale))
+    wearMap = map
     setWornImage(image)
   }
 
@@ -60,6 +77,106 @@ final class BodySessionController: NSObject, ObservableObject {
     if let image, let cgImage = image.cgImage {
       garmentTexture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color))
     }
+  }
+
+  struct WearClip {
+    var video: Data
+    var map: WearUVMap
+  }
+
+  /// Lucy VTON은 사람 영상과 옷 사진을 받는다. 1초 정도 같은 자세를 찍어 1280×720으로 만든다.
+  func captureWearClip() async -> WearClip? {
+    var frames: [UIImage] = []
+    var map: WearUVMap?
+    for index in 0..<8 {
+      if let shot = snapshotCanvas() {
+        frames.append(shot.image)
+        if index == 3 || map == nil { map = shot.map }
+      }
+      try? await Task.sleep(nanoseconds: 120_000_000)
+    }
+    guard frames.count >= 4, let map else { return nil }
+    guard let video = try? await PersonClipEncoder.mp4(from: frames) else { return nil }
+    return WearClip(video: video, map: map)
+  }
+
+  private func snapshotCanvas() -> (image: UIImage, map: WearUVMap)? {
+    guard
+      let frame = arView.session.currentFrame,
+      let body = frame.anchors.compactMap({ $0 as? ARBodyAnchor }).first,
+      let joints = JointSnapshot.from(bodyAnchor: body)
+    else { return nil }
+    let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
+    let context = CIContext()
+    guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
+    let upright = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
+    let canvasSize = CGSize(width: 1280, height: 720)
+    let fitted = fittedRect(imageSize: upright.size, canvas: canvasSize)
+    let canvas = UIGraphicsImageRenderer(size: canvasSize).image { _ in
+      UIColor.black.setFill()
+      UIRectFill(CGRect(origin: .zero, size: canvasSize))
+      upright.draw(in: fitted)
+    }
+    let viewport = CGSize(width: upright.size.width * upright.scale, height: upright.size.height * upright.scale)
+    func project(_ joint: BodyJoint, fallback: SIMD2<Float>) -> SIMD2<Float> {
+      guard let local = joints.point(joint) else { return fallback }
+      let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
+      let point = frame.camera.projectPoint(
+        SIMD3<Float>(world.x, world.y, world.z),
+        orientation: .portrait,
+        viewportSize: viewport
+      )
+      let x = fitted.minX + (point.x / max(viewport.width, 1)) * fitted.width
+      let y = fitted.minY + (point.y / max(viewport.height, 1)) * fitted.height
+      return SIMD2(
+        min(0.98, max(0.02, Float(x / canvasSize.width))),
+        min(0.98, max(0.02, Float(y / canvasSize.height)))
+      )
+    }
+    let map = WearUVMap(
+      leftShoulder: project(.leftShoulder, fallback: SIMD2(0.32, 0.28)),
+      rightShoulder: project(.rightShoulder, fallback: SIMD2(0.68, 0.28)),
+      leftHip: project(.leftHip, fallback: SIMD2(0.38, 0.55)),
+      rightHip: project(.rightHip, fallback: SIMD2(0.62, 0.55)),
+      leftElbow: project(.leftElbow, fallback: SIMD2(0.22, 0.42)),
+      rightElbow: project(.rightElbow, fallback: SIMD2(0.78, 0.42)),
+      leftHand: project(.leftHand, fallback: SIMD2(0.16, 0.58)),
+      rightHand: project(.rightHand, fallback: SIMD2(0.84, 0.58)),
+      leftKnee: project(.leftKnee, fallback: SIMD2(0.40, 0.72)),
+      rightKnee: project(.rightKnee, fallback: SIMD2(0.60, 0.72)),
+      leftFoot: project(.leftFoot, fallback: SIMD2(0.40, 0.92)),
+      rightFoot: project(.rightFoot, fallback: SIMD2(0.60, 0.92))
+    )
+    return (canvas, map)
+  }
+
+  private func fittedRect(imageSize: CGSize, canvas: CGSize) -> CGRect {
+    guard imageSize.width > 1, imageSize.height > 1 else {
+      return CGRect(origin: .zero, size: canvas)
+    }
+    let scale = min(canvas.width / imageSize.width, canvas.height / imageSize.height)
+    let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+    return CGRect(
+      x: (canvas.width - size.width) / 2,
+      y: (canvas.height - size.height) / 2,
+      width: size.width,
+      height: size.height
+    )
+  }
+
+  private func shoulderCenter(_ joints: JointSnapshot) -> SIMD3<Float>? {
+    guard let ls = joints.point(.leftShoulder), let rs = joints.point(.rightShoulder) else { return nil }
+    return (ls + rs) * 0.5
+  }
+
+  private func cameraDirection(bodyAnchor: ARBodyAnchor, shoulderMid: SIMD3<Float>?) -> SIMD3<Float>? {
+    guard let shoulderMid, let frame = arView.session.currentFrame else { return nil }
+    let camera = frame.camera.transform.columns.3
+    let local = bodyAnchor.transform.inverse * SIMD4<Float>(camera.x, camera.y, camera.z, 1)
+    let dir = SIMD3<Float>(local.x, local.y, local.z) - shoulderMid
+    let len = simd_length(dir)
+    guard len > 0.001 else { return nil }
+    return dir / len
   }
 
   func capturePersonJPEG() -> Data? {
@@ -86,7 +203,11 @@ final class BodySessionController: NSObject, ObservableObject {
       latestJoints = nil
       return
     }
-    latestJoints = joints
+    if trackedBodyID != bodyAnchor.identifier {
+      stabilizer.reset()
+    }
+    let stable = stabilizer.stabilize(joints)
+    latestJoints = stable
     bodyDetected = true
 
     if trackedBodyID != bodyAnchor.identifier {
@@ -101,12 +222,15 @@ final class BodySessionController: NSObject, ObservableObject {
     }
 
     guard let parent = bodyAnchorEntity else { return }
+    let shoulderMid = shoulderCenter(stable)
     guard let meshEntity = GarmentMeshBuilder.make(
-      joints: joints,
+      joints: stable,
       texture: garmentTexture,
       category: category,
       widthScale: widthScale,
-      lengthScale: lengthScale
+      lengthScale: lengthScale,
+      wearMap: wearMap,
+      towardCamera: cameraDirection(bodyAnchor: bodyAnchor, shoulderMid: shoulderMid)
     ) else { return }
 
     garmentEntity?.removeFromParent()
@@ -114,7 +238,7 @@ final class BodySessionController: NSObject, ObservableObject {
     garmentEntity = meshEntity
 
     if showSkeleton {
-      drawSkeleton(joints: joints, parent: parent)
+      drawSkeleton(joints: stable, parent: parent)
     } else {
       clearSkeleton()
     }

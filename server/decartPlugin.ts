@@ -54,52 +54,73 @@ async function handleWear(req: IncomingMessage, res: ServerResponse, apiKey: str
     return
   }
   if (!apiKey) {
-    send(res, 503, { error: "DECART_API_KEY가 없습니다." })
+    send(res, 503, {
+      error: "DECART_API_KEY가 없습니다. PC의 .env에 키를 넣은 뒤 npm run dev를 다시 시작하세요. 키는 서버에만 둡니다.",
+    })
     return
   }
   try {
-    const raw = await readBody(req)
-    const payload = JSON.parse(raw) as { personBase64?: string; garmentBase64?: string; category?: string }
-    if (!payload.personBase64 || !payload.garmentBase64) {
-      send(res, 400, { error: "personBase64와 garmentBase64가 필요합니다." })
+    const raw = await readBody(req, 12_000_000)
+    const payload = JSON.parse(raw) as {
+      personVideoBase64?: string
+      garmentBase64?: string
+      category?: string
+    }
+    if (!payload.personVideoBase64 || !payload.garmentBase64) {
+      send(res, 400, { error: "personVideoBase64와 garmentBase64가 필요합니다." })
       return
     }
-    const person = Buffer.from(payload.personBase64, "base64")
+    const person = Buffer.from(payload.personVideoBase64, "base64")
     const garment = Buffer.from(payload.garmentBase64, "base64")
     const client = createDecartClient({ apiKey })
-    const blob = await client.process({
-      model: models.image("lucy-image-2"),
+    const result = await client.queue.submitAndPoll({
+      model: models.video("lucy-vton-latest"),
       prompt: wearPrompt(payload.category ?? "top"),
-      data: new Blob([person], { type: "image/jpeg" }),
-      reference_image: new Blob([garment], { type: "image/jpeg" }),
+      data: new Blob([new Uint8Array(person)], { type: "video/mp4" }),
+      reference_image: new Blob([new Uint8Array(garment)], { type: "image/jpeg" }),
+      enhance_prompt: false,
     })
-    const bytes = Buffer.from(await blob.arrayBuffer())
+    if (result.status !== "completed") {
+      send(res, 502, { error: "Decart Lucy VTON이 입은 영상을 만들지 못했습니다." })
+      return
+    }
+    const bytes = Buffer.from(await result.data.arrayBuffer())
     res.statusCode = 200
-    res.setHeader("Content-Type", "image/jpeg")
+    res.setHeader("Content-Type", result.data.type || "video/mp4")
     res.end(bytes)
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Decart 착용 이미지를 만들지 못했습니다."
+    const message = error instanceof Error ? error.message : "Decart 착용 영상을 만들지 못했습니다."
     send(res, 502, { error: message })
   }
 }
 
 function wearPrompt(category: string) {
   if (category === "bottom") {
-    return "Dress the person in the reference bottoms. Keep their face, body, pose, and background. Photoreal worn clothing, not a flat overlay."
+    return "Substitute the current bottoms with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
   }
   if (category === "dress") {
-    return "Dress the person in the reference dress. Keep their face, body, pose, and background. Photoreal worn clothing, not a flat overlay."
+    return "Substitute the current outfit with this dress from the reference image. Keep the person's pose, body shape, and face unchanged."
   }
   if (category === "outer") {
-    return "Dress the person in the reference outerwear. Keep their face, body, pose, and background. Photoreal worn clothing, not a flat overlay."
+    return "Substitute the current top with this outerwear from the reference image. Keep the person's pose, body shape, and face unchanged."
   }
-  return "Dress the person in the reference top. Keep their face, body, pose, and background. Photoreal worn clothing, not a flat overlay."
+  return "Substitute the current top with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
 }
 
-function readBody(req: IncomingMessage) {
+function readBody(req: IncomingMessage, maxChars: number) {
   return new Promise<string>((resolve, reject) => {
     const chunks: Buffer[] = []
-    req.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+    let size = 0
+    req.on("data", (chunk) => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += buffer.length
+      if (size > maxChars) {
+        reject(new Error("요청이 너무 큽니다."))
+        req.destroy()
+        return
+      }
+      chunks.push(buffer)
+    })
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
     req.on("error", reject)
   })

@@ -10,12 +10,24 @@ enum GarmentMeshBuilder {
     category: GarmentCategory,
     widthScale: Float,
     lengthScale: Float,
+    wearMap: WearUVMap? = nil,
+    towardCamera: SIMD3<Float>? = nil,
     tint: UIColor = UIColor(red: 0.86, green: 0.84, blue: 0.8, alpha: 0.94)
   ) -> ModelEntity? {
     if category == .bottom {
-      return makeLegs(joints: joints, texture: texture, widthScale: widthScale, lengthScale: lengthScale, tint: tint)
+      return makeLegs(
+        joints: joints, texture: texture, widthScale: widthScale, lengthScale: lengthScale, wearMap: wearMap, tint: tint
+      )
     }
-    return makeTorso(joints: joints, texture: texture, widthScale: widthScale, lengthScale: lengthScale, tint: tint)
+    return makeTorso(
+      joints: joints,
+      texture: texture,
+      widthScale: widthScale,
+      lengthScale: lengthScale,
+      wearMap: wearMap,
+      towardCamera: towardCamera,
+      tint: tint
+    )
   }
 
   private static func makeTorso(
@@ -23,6 +35,8 @@ enum GarmentMeshBuilder {
     texture: TextureResource?,
     widthScale: Float,
     lengthScale: Float,
+    wearMap: WearUVMap?,
+    towardCamera: SIMD3<Float>?,
     tint: UIColor
   ) -> ModelEntity? {
     guard
@@ -35,14 +49,17 @@ enum GarmentMeshBuilder {
     let shoulderMid = (ls + rs) * 0.5
     let hipMid = (lh + rh) * 0.5
     let across = rs - ls
-    let down = hipMid - shoulderMid
-    let forward = chestForward(across: across, down: down)
-    let skin: Float = 0.035
+    var down = hipMid - shoulderMid
+    if down.y > -0.12 {
+      down = SIMD3<Float>(0, -max(0.42, simd_length(across) * 1.35), 0)
+    }
+    let forward = chestForward(across: across, down: down, towardCamera: towardCamera)
+    let skin: Float = 0.03
 
-    let shoulderSpan = max(simd_length(across), 0.2)
+    let shoulderSpan = min(max(simd_length(across), 0.30), 0.52)
     let half = shoulderSpan * 0.5 * widthScale
     let right = simd_length(across) > 0.001 ? simd_normalize(across) : SIMD3<Float>(1, 0, 0)
-    let torsoLen = max(simd_length(down), 0.25) * lengthScale
+    let torsoLen = min(max(simd_length(down), 0.32), shoulderSpan * 2.15) * lengthScale
     let downDir = simd_length(down) > 0.001 ? simd_normalize(down) : SIMD3<Float>(0, -1, 0)
 
     var positions: [SIMD3<Float>] = []
@@ -63,11 +80,17 @@ enum GarmentMeshBuilder {
       }
       grid.append(row)
     }
-    appendGrid(&positions, &uvs, &indices, grid, rows, cols, vMax: 0.62)
+    appendGrid(&positions, &uvs, &indices, grid, rows, cols, vMax: 0.62) { u, v in
+      guard let wearMap else { return nil }
+      let top = mix(wearMap.leftShoulder, wearMap.rightShoulder, t: u)
+      let bottom = mix(wearMap.leftHip, wearMap.rightHip, t: u)
+      return mix(top, bottom, t: v)
+    }
 
     appendLimbTube(
       chain: limbChain(joints, upper: .leftShoulder, middle: .leftElbow, lower: .leftHand),
-      radius: 0.045 * widthScale,
+      chainUV: wearMap.map { [$0.leftShoulder, $0.leftElbow, $0.leftHand] },
+      radius: min(0.07, 0.045 * widthScale),
       positions: &positions,
       uvs: &uvs,
       indices: &indices,
@@ -75,7 +98,8 @@ enum GarmentMeshBuilder {
     )
     appendLimbTube(
       chain: limbChain(joints, upper: .rightShoulder, middle: .rightElbow, lower: .rightHand),
-      radius: 0.045 * widthScale,
+      chainUV: wearMap.map { [$0.rightShoulder, $0.rightElbow, $0.rightHand] },
+      radius: min(0.07, 0.045 * widthScale),
       positions: &positions,
       uvs: &uvs,
       indices: &indices,
@@ -90,14 +114,16 @@ enum GarmentMeshBuilder {
     texture: TextureResource?,
     widthScale: Float,
     lengthScale: Float,
+    wearMap: WearUVMap?,
     tint: UIColor
   ) -> ModelEntity? {
     var positions: [SIMD3<Float>] = []
     var uvs: [SIMD2<Float>] = []
     var indices: [UInt32] = []
-    let radius = 0.055 * widthScale
+    let radius = min(0.09, 0.055 * widthScale)
     appendLimbTube(
       chain: scaledLeg(joints, left: true, lengthScale: lengthScale),
+      chainUV: wearMap.map { [$0.leftHip, $0.leftKnee, $0.leftFoot] },
       radius: radius,
       positions: &positions,
       uvs: &uvs,
@@ -106,6 +132,7 @@ enum GarmentMeshBuilder {
     )
     appendLimbTube(
       chain: scaledLeg(joints, left: false, lengthScale: lengthScale),
+      chainUV: wearMap.map { [$0.rightHip, $0.rightKnee, $0.rightFoot] },
       radius: radius,
       positions: &positions,
       uvs: &uvs,
@@ -118,6 +145,7 @@ enum GarmentMeshBuilder {
   /// 뼈 중심선을 축으로 한 관. 중심은 관절 위에 있고, 반지름만 사이즈로 바뀐다.
   private static func appendLimbTube(
     chain: [SIMD3<Float>],
+    chainUV: [SIMD2<Float>]?,
     radius: Float,
     positions: inout [SIMD3<Float>],
     uvs: inout [SIMD2<Float>],
@@ -149,15 +177,13 @@ enum GarmentMeshBuilder {
         let e = rings[r + 1][s2]
         let base = UInt32(positions.count)
         positions.append(contentsOf: [a, bpt, e, d])
-        let ua = u0 + Float(s) / Float(sides) * 0.22
-        let ub = u0 + Float(s + 1) / Float(sides) * 0.22
         let v0 = Float(r) / Float(rows)
         let v1 = Float(r + 1) / Float(rows)
         uvs.append(contentsOf: [
-          SIMD2<Float>(ua, 0.55 + v0 * 0.4),
-          SIMD2<Float>(ub, 0.55 + v0 * 0.4),
-          SIMD2<Float>(ub, 0.55 + v1 * 0.4),
-          SIMD2<Float>(ua, 0.55 + v1 * 0.4),
+          limbUV(chainUV, u0: u0, t: v0, side: s, sides: sides),
+          limbUV(chainUV, u0: u0, t: v0, side: s + 1, sides: sides),
+          limbUV(chainUV, u0: u0, t: v1, side: s + 1, sides: sides),
+          limbUV(chainUV, u0: u0, t: v1, side: s, sides: sides),
         ])
         indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
       }
@@ -172,7 +198,20 @@ enum GarmentMeshBuilder {
   ) -> [SIMD3<Float>] {
     guard let a = joints.point(upper), let c = joints.point(lower) else { return [] }
     let b = joints.point(middle) ?? (a + c) * 0.5
-    return [a, b, c]
+    return clampChain([a, b, c], maxSegment: 0.48)
+  }
+
+  private static func clampChain(_ chain: [SIMD3<Float>], maxSegment: Float) -> [SIMD3<Float>] {
+    guard var previous = chain.first else { return [] }
+    var clamped = [previous]
+    for point in chain.dropFirst() {
+      let delta = point - previous
+      let len = simd_length(delta)
+      let next = len > maxSegment && len > 0.001 ? previous + delta * (maxSegment / len) : point
+      clamped.append(next)
+      previous = next
+    }
+    return clamped
   }
 
   private static func scaledLeg(_ joints: JointSnapshot, left: Bool, lengthScale: Float) -> [SIMD3<Float>] {
@@ -181,15 +220,55 @@ enum GarmentMeshBuilder {
     let foot = joints.point(left ? .leftFoot : .rightFoot)
     guard let hip, let foot else { return [] }
     let dir = simd_length(foot - hip) > 0.001 ? simd_normalize(foot - hip) : SIMD3<Float>(0, -1, 0)
-    let len = simd_length(foot - hip) * lengthScale
+    let len = min(simd_length(foot - hip), 1.05) * lengthScale
     let mid = hip + dir * len * (knee == nil ? 0.5 : 0.48)
     return [hip, mid, hip + dir * len]
   }
 
-  private static func chestForward(across: SIMD3<Float>, down: SIMD3<Float>) -> SIMD3<Float> {
+  private static func chestForward(
+    across: SIMD3<Float>,
+    down: SIMD3<Float>,
+    towardCamera: SIMD3<Float>?
+  ) -> SIMD3<Float> {
     let cross = simd_cross(across, down)
-    if simd_length(cross) < 0.0001 { return SIMD3<Float>(0, 0, 1) }
-    return simd_normalize(cross)
+    var normal = simd_length(cross) < 0.0001 ? SIMD3<Float>(0, 0, 1) : simd_normalize(cross)
+    if let towardCamera, simd_dot(normal, towardCamera) < 0 {
+      normal = -normal
+    }
+    return normal
+  }
+
+  private static func mix(_ a: SIMD2<Float>, _ b: SIMD2<Float>, t: Float) -> SIMD2<Float> {
+    a + (b - a) * t
+  }
+
+  private static func limbUV(
+    _ chainUV: [SIMD2<Float>]?,
+    u0: Float,
+    t: Float,
+    side: Int,
+    sides: Int
+  ) -> SIMD2<Float> {
+    let ang = Float(side) / Float(sides) * 2 * .pi
+    if let chainUV, chainUV.count >= 2 {
+      let center = uvAlong(chainUV, t)
+      let ahead = uvAlong(chainUV, min(1, t + 0.08))
+      var tangent = ahead - center
+      if simd_length(tangent) < 0.0001 { tangent = SIMD2<Float>(0, 1) }
+      let perp = simd_normalize(SIMD2<Float>(-tangent.y, tangent.x))
+      return center + perp * (cos(ang) * 0.018)
+    }
+    let u = u0 + Float(side % sides) / Float(sides) * 0.22
+    return SIMD2<Float>(u, 0.55 + t * 0.4)
+  }
+
+  private static func uvAlong(_ chain: [SIMD2<Float>], _ t: Float) -> SIMD2<Float> {
+    guard chain.count >= 2 else { return chain.first ?? .zero }
+    let clamped = min(1, max(0, t))
+    let scaled = clamped * Float(chain.count - 1)
+    let index = min(chain.count - 2, Int(scaled))
+    let local = scaled - Float(index)
+    return chain[index] + (chain[index + 1] - chain[index]) * local
   }
 
   private static func frame(_ tangent: SIMD3<Float>) -> (SIMD3<Float>, SIMD3<Float>) {
@@ -234,7 +313,8 @@ enum GarmentMeshBuilder {
     _ grid: [[SIMD3<Float>]],
     _ rows: Int,
     _ cols: Int,
-    vMax: Float
+    vMax: Float,
+    wornUV: (Float, Float) -> SIMD2<Float>?
   ) {
     for r in 0..<rows {
       for c in 0..<cols {
@@ -246,15 +326,28 @@ enum GarmentMeshBuilder {
         positions.append(contentsOf: [a, b, e, d])
         let u0 = Float(c) / Float(cols)
         let u1 = Float(c + 1) / Float(cols)
-        let v0 = Float(r) / Float(rows) * vMax
-        let v1 = Float(r + 1) / Float(rows) * vMax
-        uvs.append(contentsOf: [
-          SIMD2<Float>(u0, v0), SIMD2<Float>(u1, v0),
-          SIMD2<Float>(u1, v1), SIMD2<Float>(u0, v1),
-        ])
+        let v0 = Float(r) / Float(rows)
+        let v1 = Float(r + 1) / Float(rows)
+        let uv00 = wornUV(u0, v0) ?? SIMD2<Float>(u0, v0 * vMax)
+        let uv10 = wornUV(u1, v0) ?? SIMD2<Float>(u1, v0 * vMax)
+        let uv11 = wornUV(u1, v1) ?? SIMD2<Float>(u1, v1 * vMax)
+        let uv01 = wornUV(u0, v1) ?? SIMD2<Float>(u0, v1 * vMax)
+        uvs.append(contentsOf: [uv00, uv10, uv11, uv01])
         indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
       }
     }
+  }
+
+  private static func doubleSided(_ indices: [UInt32]) -> [UInt32] {
+    var both = indices
+    var index = 0
+    while index + 2 < indices.count {
+      both.append(indices[index])
+      both.append(indices[index + 2])
+      both.append(indices[index + 1])
+      index += 3
+    }
+    return both
   }
 
   private static func entity(
@@ -268,7 +361,7 @@ enum GarmentMeshBuilder {
     guard positions.count >= 3 else { return nil }
     var descriptor = MeshDescriptor(name: name)
     descriptor.positions = MeshBuffers.Positions(positions)
-    descriptor.primitives = .triangles(indices)
+    descriptor.primitives = .triangles(doubleSided(indices))
     descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
     guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
     var material = UnlitMaterial()

@@ -89,7 +89,7 @@ struct TryOnView: View {
               .buttonStyle(.bordered)
           }
 
-          Text("ARKit은 움직임만 읽습니다. Decart가 만든 입은 장면을 뼈 위에 붙이고, 사이즈 비율로 폭·기장을 바꿉니다.")
+          Text("ARKit은 움직임만 읽습니다. Decart Lucy VTON이 사람 영상과 옷 사진으로 입은 장면을 만들고, 그 장면의 옷 픽셀을 뼈 위에서 변형합니다. 사이즈는 천의 폭·기장만 바꿉니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -135,28 +135,31 @@ struct TryOnView: View {
       note = "옷 사진이 없습니다."
       return
     }
-    guard let personJPEG = session.capturePersonJPEG() else {
-      note = "카메라 프레임을 못 읽었습니다. 전신이 보이게 서 주세요."
+    wearing = true
+    note = "1초 동안 가만히 서 주세요. 사람 영상을 찍는 중입니다."
+    guard let clip = await session.captureWearClip() else {
+      note = "전신이 보이게 선 뒤 다시 눌러 주세요. 관절을 읽지 못했습니다."
+      wearing = false
       return
     }
-    wearing = true
-    note = "가만히 서 주세요. Decart가 입은 장면을 만드는 중입니다."
+    note = "Lucy VTON에 사람 영상과 옷 사진을 보내는 중입니다. 키가 없으면 여기서 멈춥니다."
     do {
       let worn = try await DecartWearClient.wear(
         serverBase: decartServer,
-        personJPEG: personJPEG,
+        personVideo: clip.video,
         garmentJPEG: garmentJPEG,
         category: garment.category
       )
       let result = FitCalculator.fit(body: store.body, category: garment.category, size: size)
       let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
-      session.applyGarment(
+      session.applyWornFrame(
         image: worn,
+        map: clip.map,
         category: garment.category,
         widthScale: result.widthScale,
         lengthScale: length
       )
-      note = "입은 장면을 뼈에 붙였습니다. 움직이면 메시가 따라가고, 사이즈는 폭·기장 비율로 반영됩니다."
+      note = "입은 장면의 옷 픽셀을 뼈에 붙였습니다. 움직이면 그 픽셀이 따라가고, 사이즈는 폭·기장만 바꿉니다."
     } catch {
       note = error.localizedDescription
     }
