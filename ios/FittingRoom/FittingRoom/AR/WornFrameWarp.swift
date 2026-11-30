@@ -14,9 +14,16 @@ enum WornFrameWarp {
     texture: TextureResource,
     category: GarmentCategory,
     widthScale: Float,
-    lengthScale: Float
+    lengthScale: Float,
+    screenPoints: [BodyJoint: CGPoint] = [:]
   ) -> ModelEntity? {
-    let projector = Projector(joints: joints, body: bodyAnchor, frame: frame, viewport: viewport)
+    let projector = Projector(
+      joints: joints,
+      body: bodyAnchor,
+      frame: frame,
+      viewport: viewport,
+      screenPoints: screenPoints
+    )
     var positions: [SIMD3<Float>] = []
     var uvs: [SIMD2<Float>] = []
     var indices: [UInt32] = []
@@ -278,7 +285,10 @@ enum WornFrameWarp {
     indices: [UInt32],
     texture: TextureResource
   ) -> ModelEntity? {
-    guard positions.count >= 3, indices.count >= 3 else { return nil }
+    guard positions.count >= 3, positions.count == uvs.count, indices.count >= 3 else { return nil }
+    guard positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && abs($0.x) < 6 && abs($0.y) < 6 && abs($0.z) < 6 }) else {
+      return nil
+    }
     var descriptor = MeshDescriptor(name: "worn-video")
     descriptor.positions = MeshBuffers.Positions(positions)
     descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
@@ -309,12 +319,14 @@ enum WornFrameWarp {
     let frame: ARFrame
     let viewport: CGSize
     let plane: simd_float4x4
+    let screenPoints: [BodyJoint: CGPoint]
 
-    init(joints: JointSnapshot, body: ARBodyAnchor, frame: ARFrame, viewport: CGSize) {
+    init(joints: JointSnapshot, body: ARBodyAnchor, frame: ARFrame, viewport: CGSize, screenPoints: [BodyJoint: CGPoint]) {
       self.joints = joints
       self.body = body
       self.frame = frame
       self.viewport = viewport
+      self.screenPoints = screenPoints
       let camera = frame.camera.transform
       let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
       var plane = matrix_identity_float4x4
@@ -327,6 +339,9 @@ enum WornFrameWarp {
     }
 
     func screen(_ joint: BodyJoint) -> CGPoint? {
+      if let placed = screenPoints[joint], placed.x.isFinite, placed.y.isFinite {
+        return placed
+      }
       guard let local = joints.point(joint) else { return nil }
       let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
       let point = frame.camera.projectPoint(
@@ -347,6 +362,8 @@ enum WornFrameWarp {
         return nil
       }
       guard hit.x.isFinite, hit.y.isFinite, hit.z.isFinite else { return nil }
+      let camera = SIMD3<Float>(frame.camera.transform.columns.3.x, frame.camera.transform.columns.3.y, frame.camera.transform.columns.3.z)
+      guard simd_length(hit - camera) < 4 else { return nil }
       return hit
     }
   }

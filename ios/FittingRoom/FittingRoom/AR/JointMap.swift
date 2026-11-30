@@ -1,4 +1,5 @@
 import ARKit
+import CoreGraphics
 import simd
 
 /// ARKit 바디 스켈레톤에서 피팅에 쓰는 관절만 고른다.
@@ -19,6 +20,56 @@ enum BodyJoint: String, CaseIterable {
   case rightKnee = "right_leg_joint"
   case leftFoot = "left_foot_joint"
   case rightFoot = "right_foot_joint"
+
+  var guideTitle: String {
+    switch self {
+    case .head: return "머리"
+    case .neck: return "목"
+    case .leftShoulder: return "왼어깨"
+    case .rightShoulder: return "오른어깨"
+    case .leftElbow: return "왼팔"
+    case .rightElbow: return "오른팔"
+    case .leftHand: return "왼손"
+    case .rightHand: return "오른손"
+    case .leftHip: return "왼골반"
+    case .rightHip: return "오른골반"
+    case .leftKnee: return "왼무릎"
+    case .rightKnee: return "오른무릎"
+    case .leftFoot: return "왼발"
+    case .rightFoot: return "오른발"
+    default: return ""
+    }
+  }
+
+  static let guideOrder: [BodyJoint] = [
+    .head, .neck,
+    .leftShoulder, .rightShoulder,
+    .leftElbow, .rightElbow,
+    .leftHand, .rightHand,
+    .leftHip, .rightHip,
+    .leftKnee, .rightKnee,
+    .leftFoot, .rightFoot,
+  ]
+
+  /// 거울 앞에서 처음 띄우는 기본 위치. 어깨는 좁게, 발은 바닥이 아니라 신발 쪽에 둔다.
+  static var guideTemplate: [BodyJoint: CGPoint] {
+    [
+      .head: CGPoint(x: 0.50, y: 0.18),
+      .neck: CGPoint(x: 0.50, y: 0.24),
+      .leftShoulder: CGPoint(x: 0.42, y: 0.28),
+      .rightShoulder: CGPoint(x: 0.58, y: 0.28),
+      .leftElbow: CGPoint(x: 0.38, y: 0.40),
+      .rightElbow: CGPoint(x: 0.62, y: 0.40),
+      .leftHand: CGPoint(x: 0.36, y: 0.50),
+      .rightHand: CGPoint(x: 0.64, y: 0.50),
+      .leftHip: CGPoint(x: 0.44, y: 0.52),
+      .rightHip: CGPoint(x: 0.56, y: 0.52),
+      .leftKnee: CGPoint(x: 0.45, y: 0.70),
+      .rightKnee: CGPoint(x: 0.55, y: 0.70),
+      .leftFoot: CGPoint(x: 0.46, y: 0.86),
+      .rightFoot: CGPoint(x: 0.54, y: 0.86),
+    ]
+  }
 }
 
 struct JointSnapshot {
@@ -142,9 +193,9 @@ struct RigStabilizer {
       switch joint {
       case .head: return (0, min(0.12, hipSpan * 0.4))
       case .neck, .spine7: return (0, min(0.1, hipSpan * 0.35))
-      case .leftShoulder, .rightShoulder: return (hipSpan * 0.35, min(0.28, hipSpan * 0.85))
-      case .leftElbow, .rightElbow: return (hipSpan * 0.2, min(0.36, hipSpan * 1.15))
-      case .leftHand, .rightHand: return (0, min(0.42, hipSpan * 1.3))
+      case .leftShoulder, .rightShoulder: return (hipSpan * 0.26, min(0.19, hipSpan * 0.58))
+      case .leftElbow, .rightElbow: return (hipSpan * 0.16, min(0.28, hipSpan * 0.9))
+      case .leftHand, .rightHand: return (0, min(0.32, hipSpan * 1.05))
       default: return nil
       }
     }
@@ -186,7 +237,15 @@ struct RigStabilizer {
       }
       pinned.positions[joint] = next
     }
+    liftFoot(&pinned, .leftFoot, toward: .leftKnee, fraction: 0.28)
+    liftFoot(&pinned, .rightFoot, toward: .rightKnee, fraction: 0.28)
     return pinned
+  }
+
+  /// 발 관절은 바닥 접점에 붙는다. 신발 쪽으로 정강이를 따라 올린다.
+  private func liftFoot(_ snapshot: inout JointSnapshot, _ foot: BodyJoint, toward knee: BodyJoint, fraction: Float) {
+    guard let footPoint = snapshot.positions[foot], let kneePoint = snapshot.positions[knee] else { return }
+    snapshot.positions[foot] = footPoint + (kneePoint - footPoint) * fraction
   }
 
   /// 한 프레임에 12cm 넘게 튀면 그 관절은 버린다.

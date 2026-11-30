@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import simd
 
@@ -57,6 +58,55 @@ enum BodyMeasurement {
     return Estimate(
       guide: "추정값을 확인한 뒤 저장하세요. 둘레는 직접 입력만 씁니다.",
       confidence: confidence,
+      shoulderCm: shoulderCm,
+      armLengthCm: armCm,
+      inseamCm: inseamCm
+    )
+  }
+
+  /// 사용자가 맞춘 화면 점과 키로 어깨·팔·다리 비율을 잡는다.
+  static func estimate(guides: [BodyJoint: CGPoint], heightCm: Int, viewport: CGSize) -> Estimate {
+    guard heightCm >= 120, heightCm <= 220 else {
+      return Estimate(guide: "키를 먼저 저장해 주세요 (120–220cm).", confidence: nil, shoulderCm: nil, armLengthCm: nil, inseamCm: nil)
+    }
+    guard
+      let head = guides[.head] ?? guides[.neck],
+      let leftFoot = guides[.leftFoot],
+      let rightFoot = guides[.rightFoot],
+      let leftShoulder = guides[.leftShoulder],
+      let rightShoulder = guides[.rightShoulder]
+    else {
+      return Estimate(guide: "머리, 어깨, 발 점을 고정한 뒤 추정하세요.", confidence: nil, shoulderCm: nil, armLengthCm: nil, inseamCm: nil)
+    }
+    func px(_ point: CGPoint) -> CGPoint {
+      CGPoint(x: point.x * viewport.width, y: point.y * viewport.height)
+    }
+    func dist(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+      hypot(a.x - b.x, a.y - b.y)
+    }
+    let foot = CGPoint(
+      x: (px(leftFoot).x + px(rightFoot).x) * 0.5,
+      y: (px(leftFoot).y + px(rightFoot).y) * 0.5
+    )
+    let body = max(1, dist(px(head), foot))
+    let shoulderCm = clamp(Int((dist(px(leftShoulder), px(rightShoulder)) / body * CGFloat(heightCm)).rounded()), 30, 60)
+    var armCm: Int?
+    if let elbow = guides[.leftElbow], let hand = guides[.leftHand] {
+      let length = dist(px(leftShoulder), px(elbow)) + dist(px(elbow), px(hand))
+      armCm = clamp(Int((length / body * CGFloat(heightCm)).rounded()), 40, 90)
+    } else if let elbow = guides[.rightElbow], let hand = guides[.rightHand] {
+      let length = dist(px(rightShoulder), px(elbow)) + dist(px(elbow), px(hand))
+      armCm = clamp(Int((length / body * CGFloat(heightCm)).rounded()), 40, 90)
+    }
+    var inseamCm: Int?
+    if let leftHip = guides[.leftHip], let rightHip = guides[.rightHip] {
+      let hip = CGPoint(x: (px(leftHip).x + px(rightHip).x) * 0.5, y: (px(leftHip).y + px(rightHip).y) * 0.5)
+      let leg = max(dist(hip, px(leftFoot)), dist(hip, px(rightFoot)))
+      inseamCm = clamp(Int((leg / body * CGFloat(heightCm)).rounded()), 50, 100)
+    }
+    return Estimate(
+      guide: "직접 맞춘 점 기준으로 추정했습니다.",
+      confidence: (armCm != nil && inseamCm != nil) ? .high : .medium,
       shoulderCm: shoulderCm,
       armLengthCm: armCm,
       inseamCm: inseamCm

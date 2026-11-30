@@ -27,6 +27,15 @@ final class BodySessionController: NSObject, ObservableObject {
   private var lastTrackedAt: CFTimeInterval = 0
   private var wearMap: WearUVMap?
   private var stabilizer = RigStabilizer()
+  @Published var guideNorm: [BodyJoint: CGPoint] = [:]
+  @Published var liveNorm: [BodyJoint: CGPoint] = [:]
+  @Published var guideEditing = false
+  @Published var guideLocked = false
+  @Published var placeDetail: String?
+  private var lockHipMid = CGPoint(x: 0.5, y: 0.52)
+  private var lockHipSpan: CGFloat = 0.12
+  private var frameBusy = false
+  private var dragStart: [BodyJoint: CGPoint] = [:]
 
   func start() {
     guard ARBodyTrackingConfiguration.isSupported else {
@@ -71,12 +80,26 @@ final class BodySessionController: NSObject, ObservableObject {
     self.widthScale = max(0.82, min(1.45, widthScale))
     self.lengthScale = max(0.85, min(1.35, lengthScale))
     wearMap = map
-    guard setWornImage(image) else { return false }
-    guard let frame = arView.session.currentFrame else { return false }
+    guard setWornImage(image) else {
+      placeDetail = "받은 사진을 화면에 올리지 못했습니다."
+      return false
+    }
+    guard let frame = arView.session.currentFrame, arView.bounds.width > 2 else {
+      placeDetail = "사진은 받아 두었습니다. 카메라가 보이면 바로 붙입니다."
+      return false
+    }
     let bodies = frame.anchors.compactMap { $0 as? ARBodyAnchor }
-    guard let body = chooseBody(bodies, camera: frame.camera.transform) else { return false }
+    guard let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first else {
+      placeDetail = "사진은 받아 두었습니다. 몸이 잡히는 즉시 붙입니다."
+      return false
+    }
     updateGarment(bodyAnchor: body)
-    return garmentEntity != nil
+    if garmentEntity != nil {
+      placeDetail = nil
+      return true
+    }
+    placeDetail = "사진은 저장됐습니다. 어깨와 골반 점이 보이는 순간 옷 구간을 붙입니다."
+    return false
   }
 
   func updateFit(category: GarmentCategory, widthScale: Float, lengthScale: Float) {
@@ -120,71 +143,60 @@ final class BodySessionController: NSObject, ObservableObject {
   }
 
   private func snapshotCanvas() -> (image: UIImage, map: WearUVMap)? {
-    guard
-      let frame = arView.session.currentFrame,
-      let body = chooseBody(frame.anchors.compactMap { $0 as? ARBodyAnchor }, camera: frame.camera.transform),
-      let joints = JointSnapshot.from(bodyAnchor: body)
-    else { return nil }
+    guard let frame = arView.session.currentFrame, arView.bounds.width > 2 else { return nil }
+    let viewport = arView.bounds.size
+    let bodies = frame.anchors.compactMap { $0 as? ARBodyAnchor }
+    let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first
+    let joints = body.flatMap { JointSnapshot.from(bodyAnchor: $0) }
+    guard body != nil || guideLocked || guideEditing else { return nil }
     let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
     let context = CIContext()
     guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
     let upright = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
-    let canvasSize = CGSize(width: 720, height: 1280)
-    let fitted = fittedRect(imageSize: upright.size, canvas: canvasSize)
+    let canvasSize = CGSize(width: 720, height: max(720, floor(720 * viewport.height / viewport.width)))
     let canvas = UIGraphicsImageRenderer(size: canvasSize).image { _ in
       UIColor.black.setFill()
       UIRectFill(CGRect(origin: .zero, size: canvasSize))
-      upright.draw(in: fitted)
+      let scale = max(canvasSize.width / upright.size.width, canvasSize.height / upright.size.height)
+      let drawSize = CGSize(width: upright.size.width * scale, height: upright.size.height * scale)
+      let origin = CGPoint(x: (canvasSize.width - drawSize.width) / 2, y: (canvasSize.height - drawSize.height) / 2)
+      upright.draw(in: CGRect(origin: origin, size: drawSize))
     }
-    let viewport = CGSize(width: upright.size.width * upright.scale, height: upright.size.height * upright.scale)
-    func project(_ joint: BodyJoint, fallback: SIMD2<Float>) -> SIMD2<Float> {
-      guard let local = joints.point(joint) else { return fallback }
-      let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
-      let point = frame.camera.projectPoint(
-        SIMD3<Float>(world.x, world.y, world.z),
-        orientation: .portrait,
-        viewportSize: viewport
-      )
-      let x = fitted.minX + (point.x / max(viewport.width, 1)) * fitted.width
-      let y = fitted.minY + (point.y / max(viewport.height, 1)) * fitted.height
-      return SIMD2(
-        min(0.98, max(0.02, Float(x / canvasSize.width))),
-        min(0.98, max(0.02, Float(y / canvasSize.height)))
-      )
+    let screens = guidePixels(viewport: viewport)
+    func uv(_ joint: BodyJoint, fallback: SIMD2<Float>) -> SIMD2<Float> {
+      if let placed = screens[joint] {
+        return SIMD2(
+          min(0.98, max(0.02, Float(placed.x / viewport.width))),
+          min(0.98, max(0.02, Float(placed.y / viewport.height)))
+        )
+      }
+      if let body, let joints, let pixel = projectView(joints, body: body, joint: joint, frame: frame, viewport: viewport) {
+        return SIMD2(
+          min(0.98, max(0.02, Float(pixel.x / viewport.width))),
+          min(0.98, max(0.02, Float(pixel.y / viewport.height)))
+        )
+      }
+      return fallback
     }
-    let shoulderUV = (SIMD2<Float>(0.32, 0.32) + SIMD2<Float>(0.68, 0.32)) * 0.5
-    let hipUV = (SIMD2<Float>(0.38, 0.58) + SIMD2<Float>(0.62, 0.58)) * 0.5
+    let shoulderUV = (SIMD2<Float>(0.42, 0.28) + SIMD2<Float>(0.58, 0.28)) * 0.5
+    let hipUV = (SIMD2<Float>(0.44, 0.52) + SIMD2<Float>(0.56, 0.52)) * 0.5
     let map = WearUVMap(
-      leftShoulder: project(.leftShoulder, fallback: SIMD2(0.32, 0.32)),
-      rightShoulder: project(.rightShoulder, fallback: SIMD2(0.68, 0.32)),
-      leftHip: project(.leftHip, fallback: SIMD2(0.38, 0.58)),
-      rightHip: project(.rightHip, fallback: SIMD2(0.62, 0.58)),
-      leftElbow: project(.leftElbow, fallback: SIMD2(0.22, 0.46)),
-      rightElbow: project(.rightElbow, fallback: SIMD2(0.78, 0.46)),
-      leftHand: project(.leftHand, fallback: SIMD2(0.16, 0.60)),
-      rightHand: project(.rightHand, fallback: SIMD2(0.84, 0.60)),
-      leftKnee: project(.leftKnee, fallback: SIMD2(0.40, 0.74)),
-      rightKnee: project(.rightKnee, fallback: SIMD2(0.60, 0.74)),
-      leftFoot: project(.leftFoot, fallback: SIMD2(0.40, 0.92)),
-      rightFoot: project(.rightFoot, fallback: SIMD2(0.60, 0.92)),
-      neck: project(.neck, fallback: shoulderUV + (shoulderUV - hipUV) * 0.22),
-      head: project(.head, fallback: shoulderUV + (shoulderUV - hipUV) * 0.48)
+      leftShoulder: uv(.leftShoulder, fallback: SIMD2(0.42, 0.28)),
+      rightShoulder: uv(.rightShoulder, fallback: SIMD2(0.58, 0.28)),
+      leftHip: uv(.leftHip, fallback: SIMD2(0.44, 0.52)),
+      rightHip: uv(.rightHip, fallback: SIMD2(0.56, 0.52)),
+      leftElbow: uv(.leftElbow, fallback: SIMD2(0.38, 0.40)),
+      rightElbow: uv(.rightElbow, fallback: SIMD2(0.62, 0.40)),
+      leftHand: uv(.leftHand, fallback: SIMD2(0.36, 0.50)),
+      rightHand: uv(.rightHand, fallback: SIMD2(0.64, 0.50)),
+      leftKnee: uv(.leftKnee, fallback: SIMD2(0.45, 0.70)),
+      rightKnee: uv(.rightKnee, fallback: SIMD2(0.55, 0.70)),
+      leftFoot: uv(.leftFoot, fallback: SIMD2(0.46, 0.86)),
+      rightFoot: uv(.rightFoot, fallback: SIMD2(0.54, 0.86)),
+      neck: uv(.neck, fallback: shoulderUV + (shoulderUV - hipUV) * 0.22),
+      head: uv(.head, fallback: SIMD2(0.50, 0.18))
     )
     return (canvas, map)
-  }
-
-  private func fittedRect(imageSize: CGSize, canvas: CGSize) -> CGRect {
-    guard imageSize.width > 1, imageSize.height > 1 else {
-      return CGRect(origin: .zero, size: canvas)
-    }
-    let scale = min(canvas.width / imageSize.width, canvas.height / imageSize.height)
-    let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-    return CGRect(
-      x: (canvas.width - size.width) / 2,
-      y: (canvas.height - size.height) / 2,
-      width: size.width,
-      height: size.height
-    )
   }
 
   private func shoulderCenter(_ joints: JointSnapshot) -> SIMD3<Float>? {
@@ -243,6 +255,9 @@ final class BodySessionController: NSObject, ObservableObject {
     } else {
       clearSkeleton()
     }
+    if guideLocked, arView.bounds.width > 2 {
+      liveNorm = followedNorm(viewport: arView.bounds.size)
+    }
 
     guard
       let texture = garmentTexture,
@@ -260,7 +275,8 @@ final class BodySessionController: NSObject, ObservableObject {
       texture: texture,
       category: category,
       widthScale: widthScale,
-      lengthScale: lengthScale
+      lengthScale: lengthScale,
+      screenPoints: guidePixels(viewport: viewport)
     )
     guard let mesh else { return }
     garmentEntity?.removeFromParent()
@@ -361,6 +377,174 @@ final class BodySessionController: NSObject, ObservableObject {
     snapshotCanvas()
   }
 
+  func beginGuideEdit() {
+    if guideLocked, !liveNorm.isEmpty {
+      guideNorm = liveNorm
+    } else {
+      guideNorm = suggestedGuides()
+    }
+    guideEditing = true
+    guideLocked = false
+    showSkeleton = false
+    placeDetail = "어깨는 몸 안쪽, 발은 신발 위로 옮긴 뒤 고정하세요. 고정 전에는 사진을 보내지 않습니다."
+  }
+
+  @discardableResult
+  func lockGuides() -> String {
+    guard
+      guideNorm[.leftShoulder] != nil,
+      guideNorm[.rightShoulder] != nil,
+      guideNorm[.leftHip] != nil,
+      guideNorm[.rightHip] != nil,
+      guideNorm[.leftFoot] != nil,
+      guideNorm[.rightFoot] != nil
+    else {
+      let message = "어깨, 골반, 발 점이 있어야 고정할 수 있습니다."
+      placeDetail = message
+      return message
+    }
+    let hip = hipMetrics(left: guideNorm[.leftHip] ?? CGPoint(x: 0.44, y: 0.52), right: guideNorm[.rightHip] ?? CGPoint(x: 0.56, y: 0.52), viewport: arView.bounds.size)
+    lockHipMid = hip.mid
+    lockHipSpan = max(0.02, hip.span)
+    guideLocked = true
+    guideEditing = false
+    liveNorm = guideNorm
+    let message = "점을 고정했습니다. 몸은 골반을 따라 움직이고, 어깨 너비와 발 위치는 지금 간격으로 유지됩니다."
+    placeDetail = message
+    return message
+  }
+
+  func dragGuide(_ joint: BodyJoint, translation: CGSize, in size: CGSize) {
+    guard guideEditing, size.width > 2, size.height > 2 else { return }
+    if dragStart[joint] == nil {
+      dragStart[joint] = guideNorm[joint]
+    }
+    guard let origin = dragStart[joint] else { return }
+    setGuide(
+      joint,
+      CGPoint(
+        x: origin.x + translation.width / size.width,
+        y: origin.y + translation.height / size.height
+      )
+    )
+  }
+
+  func endGuideDrag() {
+    dragStart = [:]
+  }
+
+  func setGuide(_ joint: BodyJoint, _ point: CGPoint) {
+    guard guideEditing else { return }
+    var next = guideNorm
+    next[joint] = CGPoint(
+      x: min(0.98, max(0.02, point.x)),
+      y: min(0.98, max(0.02, point.y))
+    )
+    guideNorm = next
+  }
+
+  private func suggestedGuides() -> [BodyJoint: CGPoint] {
+    var points = BodyJoint.guideTemplate
+    let viewport = arView.bounds.size
+    guard viewport.width > 2, let frame = arView.session.currentFrame else { return tighten(points) }
+    let bodies = frame.anchors.compactMap { $0 as? ARBodyAnchor }
+    let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first
+    guard let body, let joints = JointSnapshot.from(bodyAnchor: body) else { return tighten(points) }
+    for joint in BodyJoint.guideOrder {
+      if let pixel = projectView(joints, body: body, joint: joint, frame: frame, viewport: viewport) {
+        points[joint] = CGPoint(x: pixel.x / viewport.width, y: pixel.y / viewport.height)
+      }
+    }
+    return tighten(points)
+  }
+
+  private func tighten(_ points: [BodyJoint: CGPoint]) -> [BodyJoint: CGPoint] {
+    var points = points
+    guard let left = points[.leftShoulder], let right = points[.rightShoulder] else { return points }
+    let mid = (left.x + right.x) * 0.5
+    points[.leftShoulder] = CGPoint(x: mid + (left.x - mid) * 0.68, y: left.y)
+    points[.rightShoulder] = CGPoint(x: mid + (right.x - mid) * 0.68, y: right.y)
+    for joint in [BodyJoint.leftElbow, .rightElbow, .leftHand, .rightHand] {
+      if let point = points[joint] {
+        points[joint] = CGPoint(x: mid + (point.x - mid) * 0.78, y: point.y)
+      }
+    }
+    pull(&points, .leftFoot, toward: .leftKnee, fraction: 0.26)
+    pull(&points, .rightFoot, toward: .rightKnee, fraction: 0.26)
+    return points
+  }
+
+  private func pull(_ points: inout [BodyJoint: CGPoint], _ joint: BodyJoint, toward other: BodyJoint, fraction: CGFloat) {
+    guard let from = points[joint], let to = points[other] else { return }
+    points[joint] = CGPoint(x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction)
+  }
+
+  private func guidePixels(viewport: CGSize) -> [BodyJoint: CGPoint] {
+    let source = guideEditing ? guideNorm : followedNorm(viewport: viewport)
+    guard guideEditing || guideLocked else { return [:] }
+    var pixels: [BodyJoint: CGPoint] = [:]
+    for (joint, norm) in source {
+      pixels[joint] = CGPoint(x: norm.x * viewport.width, y: norm.y * viewport.height)
+    }
+    return pixels
+  }
+
+  private func followedNorm(viewport: CGSize) -> [BodyJoint: CGPoint] {
+    guard guideLocked else { return [:] }
+    let hip = projectedHipMetrics(viewport: viewport)
+    let mid = hip?.mid ?? lockHipMid
+    let span = hip?.span ?? lockHipSpan
+    let scale = min(1.35, max(0.72, span / max(lockHipSpan, 0.02)))
+    var result: [BodyJoint: CGPoint] = [:]
+    for (joint, norm) in guideNorm {
+      result[joint] = CGPoint(
+        x: min(0.98, max(0.02, mid.x + (norm.x - lockHipMid.x) * scale)),
+        y: min(0.98, max(0.02, mid.y + (norm.y - lockHipMid.y) * scale))
+      )
+    }
+    return result
+  }
+
+  private func projectedHipMetrics(viewport: CGSize) -> (mid: CGPoint, span: CGFloat)? {
+    guard
+      let frame = arView.session.currentFrame,
+      let joints = latestJoints,
+      let bodyID = trackedBodyID,
+      let body = frame.anchors.compactMap({ $0 as? ARBodyAnchor }).first(where: { $0.identifier == bodyID }),
+      let left = projectView(joints, body: body, joint: .leftHip, frame: frame, viewport: viewport),
+      let right = projectView(joints, body: body, joint: .rightHip, frame: frame, viewport: viewport)
+    else { return nil }
+    return hipMetrics(
+      left: CGPoint(x: left.x / viewport.width, y: left.y / viewport.height),
+      right: CGPoint(x: right.x / viewport.width, y: right.y / viewport.height),
+      viewport: viewport
+    )
+  }
+
+  private func hipMetrics(left: CGPoint, right: CGPoint, viewport: CGSize) -> (mid: CGPoint, span: CGFloat) {
+    let mid = CGPoint(x: (left.x + right.x) * 0.5, y: (left.y + right.y) * 0.5)
+    let span = hypot((left.x - right.x) * viewport.width, (left.y - right.y) * viewport.height) / max(viewport.height, 1)
+    return (mid, span)
+  }
+
+  private func projectView(
+    _ joints: JointSnapshot,
+    body: ARBodyAnchor,
+    joint: BodyJoint,
+    frame: ARFrame,
+    viewport: CGSize
+  ) -> CGPoint? {
+    guard let local = joints.point(joint) else { return nil }
+    let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
+    let point = frame.camera.projectPoint(
+      SIMD3<Float>(world.x, world.y, world.z),
+      orientation: .portrait,
+      viewportSize: viewport
+    )
+    guard point.x.isFinite, point.y.isFinite else { return nil }
+    return point
+  }
+
   private func ensureBodyAnchor(_ bodyAnchor: ARBodyAnchor) {
     if bodyAnchorEntity == nil || trackedBodyID != bodyAnchor.identifier {
       bodyAnchorEntity?.removeFromParent()
@@ -447,6 +631,9 @@ final class BodySessionController: NSObject, ObservableObject {
 extension BodySessionController: ARSessionDelegate {
   nonisolated func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
     Task { @MainActor in
+      guard !self.frameBusy else { return }
+      self.frameBusy = true
+      defer { self.frameBusy = false }
       self.tickFPS()
       let bodies = (session.currentFrame?.anchors ?? anchors).compactMap { $0 as? ARBodyAnchor }
       let camera = session.currentFrame?.camera.transform

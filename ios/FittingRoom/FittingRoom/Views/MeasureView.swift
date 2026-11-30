@@ -9,6 +9,9 @@ struct MeasureView: View {
   var body: some View {
     ZStack {
       BodyARView(session: session).ignoresSafeArea()
+      if session.guideEditing || session.guideLocked {
+        JointGuideOverlay(session: session)
+      }
       VStack {
         Text(session.framingNote)
           .padding()
@@ -19,6 +22,13 @@ struct MeasureView: View {
           if let estimate {
             Text("어깨 \(fmt(estimate.shoulderCm)) · 팔 \(fmt(estimate.armLengthCm)) · 다리 \(fmt(estimate.inseamCm))")
               .font(.subheadline.monospaced())
+          }
+          HStack {
+            Button(session.guideEditing ? "점 다시 제안" : "점 맞추기") { session.beginGuideEdit() }
+              .buttonStyle(.bordered)
+            Button("이 위치로 고정") { note = session.lockGuides() }
+              .buttonStyle(.borderedProminent)
+              .disabled(!session.guideEditing)
           }
           HStack {
             Button("지금 추정") { captureEstimate() }
@@ -49,11 +59,15 @@ struct MeasureView: View {
       note = "키가 없습니다."
       return
     }
-    guard let joints = session.latestJoints else {
-      note = "몸이 아직 안 잡혔습니다."
+    if session.guideLocked {
+      let guides = session.liveNorm.isEmpty ? session.guideNorm : session.liveNorm
+      estimate = BodyMeasurement.estimate(guides: guides, heightCm: height, viewport: session.arView.bounds.size)
+    } else if let joints = session.latestJoints {
+      estimate = BodyMeasurement.estimate(joints: joints, heightCm: height)
+    } else {
+      note = "점이 없습니다. 점 맞추기로 어깨와 발을 지정해 주세요."
       return
     }
-    estimate = BodyMeasurement.estimate(joints: joints, heightCm: height)
     note = estimate?.confidence == nil ? "다시 서 주세요." : "추정 \(estimate?.confidence?.rawValue ?? "")"
   }
 

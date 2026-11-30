@@ -15,6 +15,9 @@ struct TryOnView: View {
   var body: some View {
     ZStack {
       BodyARView(session: session).ignoresSafeArea()
+      if session.guideEditing || session.guideLocked {
+        JointGuideOverlay(session: session)
+      }
 
       VStack {
         HStack {
@@ -82,21 +85,33 @@ struct TryOnView: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
 
           HStack {
+            Button(session.guideEditing ? "점 다시 제안" : "점 맞추기") { session.beginGuideEdit() }
+              .buttonStyle(.bordered)
+            Button("이 위치로 고정") { note = session.lockGuides() }
+              .buttonStyle(.borderedProminent)
+              .disabled(!session.guideEditing)
+          }
+          HStack {
             Button(wearing ? "입히는 중…" : "사이즈대로 입히기") { Task { await wearWithIkawn() } }
               .buttonStyle(.borderedProminent)
-              .disabled(wearing)
+              .disabled(wearing || !session.guideLocked)
             Button("옷 위치 확인") { confirmPlacement() }
               .buttonStyle(.bordered)
             Button("치수만 다시 적용") { applySelection(replaceImage: false) }
               .buttonStyle(.bordered)
           }
 
-          Text("폰 후면이 거울을 보게 두세요. 거울에 비친 정면을 사용자로 따라갑니다. 얼굴·손·맨살은 실시간 카메라이고, 옷 구간만 고정됩니다.")
+          Text(session.guideLocked
+            ? "고정한 어깨 너비와 발 위치를 유지한 채 골반만 따라갑니다. 얼굴·손·맨살은 실시간 카메라입니다."
+            : "입히기 전에 점을 맞추세요. 어깨는 몸 안쪽, 발은 신발 위에 둔 뒤 고정합니다. 고정 전에는 호출하지 않습니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
           if let note {
             Text(note).font(.caption2).foregroundStyle(.secondary)
+          }
+          if let detail = session.placeDetail, detail != note {
+            Text(detail).font(.caption2).foregroundStyle(.secondary)
           }
         }
         .padding()
@@ -134,6 +149,11 @@ struct TryOnView: View {
   }
 
   private func confirmPlacement() {
+    guard session.guideLocked else {
+      session.beginGuideEdit()
+      note = "먼저 점을 몸에 맞추고 고정하세요."
+      return
+    }
     guard let garment = store.selectedGarment, let size = store.selectedSize else {
       note = "옷과 사이즈를 먼저 고르세요."
       return
@@ -144,14 +164,16 @@ struct TryOnView: View {
     }
     let result = FitCalculator.fit(body: store.body, category: garment.category, size: size)
     let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
-    session.applyWornFrame(
+    let placed = session.applyWornFrame(
       image: shot.image,
       map: shot.map,
       category: garment.category,
       widthScale: result.widthScale,
       lengthScale: length
     )
-    note = "옷이 덮는 구간만 방금 장면으로 고정했습니다. 얼굴과 나머지 몸은 카메라 그대로입니다. API 키 없이 위치를 확인하는 단계입니다."
+    note = placed
+      ? "고정한 점 위에 지금 장면을 옷 구간으로 붙였습니다. API는 쓰지 않습니다."
+      : (session.placeDetail ?? "점을 화면에 둔 뒤 다시 눌러 주세요.")
   }
 
   private func wearWithIkawn() async {
@@ -162,11 +184,12 @@ struct TryOnView: View {
       note = "옷 사진이 없습니다."
       return
     }
-    let summary = FitCalculator.fitSummary(body: store.body, category: garment.category, size: size)
-    guard session.framingNote.hasPrefix("정면 전신") else {
-      note = session.framingNote + " 정면이 아니면 한 장도 보내지 않습니다."
+    guard session.guideLocked else {
+      session.beginGuideEdit()
+      note = "점을 고정하기 전에는 보내지 않습니다. 어깨와 발을 맞춘 뒤 고정하세요."
       return
     }
+    let summary = FitCalculator.fitSummary(body: store.body, category: garment.category, size: size)
     wearing = true
     note = "\(summary). 정면 한 장만 보냅니다."
     guard let shot = session.capturePlacementFrame(),
@@ -194,8 +217,8 @@ struct TryOnView: View {
         lengthScale: length
       )
       note = placed
-        ? "\(summary). 입은 사진의 옷 구간을 몸에 붙였습니다. 얼굴·손·맨살은 실시간 카메라입니다."
-        : "\(summary). 사진은 받았지만 아직 몸에 붙지 않았습니다. 전신이 나오게 선 상태를 유지해 주세요."
+        ? "\(summary). 입은 사진의 옷 구간을 고정한 점에 붙였습니다."
+        : "\(summary). \(session.placeDetail ?? "사진은 받았고, 점이 보이면 이어서 붙입니다.")"
     } catch {
       note = error.localizedDescription
     }
