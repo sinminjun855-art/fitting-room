@@ -24,6 +24,7 @@
 		A10000000000000000000017 /* MeasureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* MeasureView.swift */; };
 		A10000000000000000000018 /* GarmentListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* GarmentListView.swift */; };
 		A10000000000000000000019 /* GarmentEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* GarmentEditView.swift */; };
+		A10000000000000000000020 /* TryOnView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* TryOnView.swift */; };
 		A10000000000000000000021 /* DecartWearClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000021 /* DecartWearClient.swift */; };
 /* End PBXBuildFile section */
 
@@ -46,6 +47,7 @@
 		A20000000000000000000017 /* MeasureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeasureView.swift; sourceTree = "<group>"; };
 		A20000000000000000000018 /* GarmentListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarmentListView.swift; sourceTree = "<group>"; };
 		A20000000000000000000019 /* GarmentEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarmentEditView.swift; sourceTree = "<group>"; };
+		A20000000000000000000020 /* TryOnView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TryOnView.swift; sourceTree = "<group>"; };
 		A20000000000000000000021 /* DecartWearClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecartWearClient.swift; sourceTree = "<group>"; };
 		A30000000000000000000001 /* FittingRoom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FittingRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -265,7 +267,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FittingRoom/Info.plist;
@@ -274,7 +276,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fittingroom.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -290,7 +292,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FittingRoom/Info.plist;
@@ -299,7 +301,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fittingroom.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
