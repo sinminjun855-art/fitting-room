@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@decartai/sdk": "^0.2.14",
     "@mediapipe/tasks-vision": "^1.2.3",
     "idb": "^8.0.4",
     "react": "^19.3.1",

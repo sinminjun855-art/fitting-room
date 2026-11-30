@@ -19,46 +19,49 @@ enum FitCalculator {
     return min(1.35, max(0.85, Float(garment) / bodyCm))
   }
 
-  /// Lucy VTON 프롬프트에 붙일 치수. 생성 영상이 이 사이즈로 입혀지게 한다.
-  static func decartFitNote(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> String {
-    var parts: [String] = ["Size label \(size.label)."]
-    func add(_ name: String, _ value: Int?) {
-      if let value { parts.append("\(name) \(value) cm.") }
+  /// 화면용. 고른 사이즈와 저장된 신체 cm를 대조한 결론이다.
+  static func fitSummary(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> String {
+    let zone = widthZone(fit(body: body, category: category, size: size), category: category)
+    let width: String
+    switch zone.label {
+    case .tight: width = "타이트"
+    case .roomy: width = "펑퍼짐"
+    case .ok: width = "적당"
+    case .short: width = "짧음"
+    case .unknown: width = "판정 불가"
     }
-    add("Garment chest", size.chestCm)
-    add("Garment shoulder", size.shoulderCm)
-    add("Garment waist", size.waistCm)
-    add("Garment hip", size.hipCm)
-    add("Garment length", size.lengthCm)
-    add("Garment sleeve", size.sleeveCm)
-    add("Garment inseam", size.inseamCm)
-    add("Wearer height", body.height.confirmedCm)
-    add("Wearer chest", body.chest.confirmedCm)
-    add("Wearer shoulder", body.shoulder.confirmedCm)
-    add("Wearer waist", body.waist.confirmedCm)
-    add("Wearer hip", body.hip.confirmedCm)
-    let width = fit(body: body, category: category, size: size).widthScale
-    let length = lengthWearScale(body: body, category: category, size: size)
-    let widthWords: String
-    if width > 1.06 {
-      widthWords = "looser than the body"
-    } else if width < 0.94 {
-      widthWords = "snug on the body"
-    } else {
-      widthWords = "close to the body width"
+    return "\(size.label) · 품 \(width) · 기장 \(lengthSummary(body: body, category: category, size: size))"
+  }
+
+  /// iKawn에 보내는 한 문장. cm 목록이 아니라 품·기장 결론만 담는다.
+  static func ikawnInstruction(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> String {
+    let result = fit(body: body, category: category, size: size)
+    let zone = widthZone(result, category: category)
+    let piece: String
+    switch category {
+    case .bottom: piece = "bottoms"
+    case .dress: piece = "dress"
+    case .outer: piece = "outer layer"
+    case .top: piece = "top"
     }
-    let lengthWords: String
-    if length > 1.06 {
-      lengthWords = "longer than this wearer's usual length"
-    } else if length < 0.94 {
-      lengthWords = "shorter than this wearer's usual length"
-    } else {
-      lengthWords = "matching this wearer's length"
+    let width: String
+    switch zone.label {
+    case .tight: width = "snug and close to the body"
+    case .roomy: width = "loose and roomy on the body"
+    case .ok: width = "close to the body, neither tight nor loose"
+    case .short, .unknown: width = ""
     }
-    let region = category == .bottom ? "from the waist to the ankles" : (category == .dress ? "from the shoulders to below the knees" : "from the base of the neck to the hips")
-    parts.append("Fit the garment \(widthWords) and \(lengthWords).")
-    parts.append("Place it \(region). Do not cover the face, hair, or neck skin.")
-    return parts.joined(separator: " ")
+    let length = lengthEnglish(result, body: body, category: category, size: size)
+    var order = "Replace only the current \(piece) with the garment in the reference image."
+    var changes: [String] = []
+    if !width.isEmpty { changes.append("the fit \(width)") }
+    if !length.isEmpty { changes.append("the length \(length)") }
+    if !changes.isEmpty {
+      order += " Make \(changes.joined(separator: " and "))."
+    }
+    order += " Preserve the face, hair, hands, bare skin, pose, body shape, lighting, and background."
+    if order.count > 500 { return String(order.prefix(500)) }
+    return order
   }
 
   static func fit(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> FitResult {
@@ -95,6 +98,51 @@ enum FitCalculator {
       sleeve: ease(size.sleeveCm, arm, tightBelow: 0, roomyAt: 0, lengthZone: true),
       inseam: ease(size.inseamCm, inseam, tightBelow: 0, roomyAt: 0, lengthZone: true)
     )
+  }
+
+  private static func widthZone(_ result: FitResult, category: GarmentCategory) -> ZoneFit {
+    if category == .bottom {
+      return result.hip.label == .unknown ? result.waist : result.hip
+    }
+    return result.chest.label == .unknown ? result.shoulder : result.chest
+  }
+
+  private static func lengthSummary(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> String {
+    let result = fit(body: body, category: category, size: size)
+    if category == .bottom, result.inseam.label != .unknown {
+      switch result.inseam.label {
+      case .short: return "짧음"
+      case .roomy: return "김"
+      case .ok: return "맞음"
+      case .tight, .unknown: break
+      }
+    }
+    guard size.lengthCm != nil else { return "판정 불가" }
+    let scale = lengthWearScale(body: body, category: category, size: size)
+    if scale > 1.06 { return "김" }
+    if scale < 0.94 { return "짧음" }
+    return "맞음"
+  }
+
+  private static func lengthEnglish(
+    _ result: FitResult,
+    body: BodyProfile,
+    category: GarmentCategory,
+    size: GarmentSize
+  ) -> String {
+    if category == .bottom, result.inseam.label != .unknown {
+      switch result.inseam.label {
+      case .short: return "shorter than this wearer"
+      case .roomy: return "longer than this wearer"
+      case .ok: return "matching this wearer's length"
+      case .tight, .unknown: break
+      }
+    }
+    guard size.lengthCm != nil else { return "" }
+    let scale = lengthWearScale(body: body, category: category, size: size)
+    if scale > 1.06 { return "longer than this wearer" }
+    if scale < 0.94 { return "shorter than this wearer" }
+    return "matching this wearer's length"
   }
 
   private static func confirmed(_ measure: StoredMeasure) -> (cm: Int?, estimated: Bool) {

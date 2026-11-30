@@ -84,27 +84,6 @@ final class BodySessionController: NSObject, ObservableObject {
     }
   }
 
-  struct WearClip {
-    var video: Data
-    var map: WearUVMap
-  }
-
-  /// Lucy VTON은 사람 영상과 옷 사진을 받는다. 1초 정도 같은 자세를 찍어 1280×720으로 만든다.
-  func captureWearClip() async -> WearClip? {
-    var frames: [UIImage] = []
-    var map: WearUVMap?
-    for index in 0..<8 {
-      if let shot = snapshotCanvas() {
-        frames.append(shot.image)
-        if index == 3 || map == nil { map = shot.map }
-      }
-      try? await Task.sleep(nanoseconds: 120_000_000)
-    }
-    guard frames.count >= 4, let map else { return nil }
-    guard let video = try? await PersonClipEncoder.mp4(from: frames) else { return nil }
-    return WearClip(video: video, map: map)
-  }
-
   private func snapshotCanvas() -> (image: UIImage, map: WearUVMap)? {
     guard
       let frame = arView.session.currentFrame,
@@ -115,7 +94,7 @@ final class BodySessionController: NSObject, ObservableObject {
     let context = CIContext()
     guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
     let upright = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
-    let canvasSize = CGSize(width: 1280, height: 720)
+    let canvasSize = CGSize(width: 720, height: 1280)
     let fitted = fittedRect(imageSize: upright.size, canvas: canvasSize)
     let canvas = UIGraphicsImageRenderer(size: canvasSize).image { _ in
       UIColor.black.setFill()

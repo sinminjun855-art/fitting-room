@@ -45,7 +45,7 @@ struct JointSnapshot {
   }
 }
 
-/// Decart가 돌려준 입은 장면 안에서, 촬영 당시 관절이 있던 픽셀.
+/// 입은 사진 안에서, 촬영 당시 관절이 있던 위치. 0–1.
 struct WearUVMap {
   var leftShoulder: SIMD2<Float>
   var rightShoulder: SIMD2<Float>

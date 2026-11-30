@@ -4,7 +4,7 @@ import path from "node:path"
 import react from "@vitejs/plugin-react"
 import { generate } from "selfsigned"
 import { defineConfig, loadEnv, type ServerOptions } from "vite"
-import { decartApi } from "./server/decartPlugin.ts"
+import { ikawnApi } from "./server/ikawnPlugin.ts"
 import { tryOnApi } from "./server/tryOnPlugin.ts"
 
 function lanIps() {
@@ -60,7 +60,7 @@ export default defineConfig(async ({ mode }) => ({
   plugins: [
     react(),
     tryOnApi(loadEnv(mode, process.cwd(), "").FASHN_API_KEY),
-    decartApi(loadEnv(mode, process.cwd(), "").DECART_API_KEY),
+    ikawnApi(loadEnv(mode, process.cwd(), "").IKAWN_API_KEY),
   ],
   server: {
     host: true,

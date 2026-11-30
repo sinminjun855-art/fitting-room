@@ -3,7 +3,7 @@ import SwiftUI
 struct TryOnView: View {
   @EnvironmentObject private var store: AppDataStore
   @StateObject private var session = BodySessionController()
-  @AppStorage("decartServer") private var decartServer = "https://192.168.0.102:5173"
+  @AppStorage("decartServer") private var wearServer = "https://192.168.0.102:5173"
   @State private var wearing = false
   @State private var note: String?
 
@@ -74,7 +74,7 @@ struct TryOnView: View {
             }
           }
 
-          TextField("Decart 서버", text: $decartServer)
+          TextField("착용 서버", text: $wearServer)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .font(.caption)
@@ -82,7 +82,7 @@ struct TryOnView: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
 
           HStack {
-            Button(wearing ? "입히는 중…" : "Decart로 입히기") { Task { await wearWithDecart() } }
+            Button(wearing ? "입히는 중…" : "사이즈대로 입히기") { Task { await wearWithIkawn() } }
               .buttonStyle(.borderedProminent)
               .disabled(wearing)
             Button("옷 위치 확인") { confirmPlacement() }
@@ -110,7 +110,7 @@ struct TryOnView: View {
       session.start()
       applySelection(replaceImage: false)
       Task {
-        let status = await DecartWearClient.keyStatus(serverBase: decartServer)
+        let status = await IkawnWearClient.keyStatus(serverBase: wearServer)
         if note == nil { note = status }
       }
     }
@@ -154,7 +154,7 @@ struct TryOnView: View {
     note = "옷이 덮는 구간만 방금 장면으로 고정했습니다. 얼굴과 나머지 몸은 카메라 그대로입니다. API 키 없이 위치를 확인하는 단계입니다."
   }
 
-  private func wearWithDecart() async {
+  private func wearWithIkawn() async {
     guard let garment = store.selectedGarment, let size = store.selectedSize else { return }
     guard let garmentImage = store.frontImage(for: garment),
           let garmentJPEG = garmentImage.jpegData(compressionQuality: 0.85)
@@ -162,32 +162,34 @@ struct TryOnView: View {
       note = "옷 사진이 없습니다."
       return
     }
+    let summary = FitCalculator.fitSummary(body: store.body, category: garment.category, size: size)
     wearing = true
-    note = "1초 동안 가만히 서 주세요. 사람 영상을 찍는 중입니다."
-    guard let clip = await session.captureWearClip() else {
+    note = "\(summary). 가만히 서 주세요. 이 자세 한 장을 찍습니다."
+    guard let shot = session.capturePlacementFrame(),
+          let personJPEG = shot.image.jpegData(compressionQuality: 0.85)
+    else {
       note = "전신이 보이게 선 뒤 다시 눌러 주세요. 관절을 읽지 못했습니다."
       wearing = false
       return
     }
-    note = "Lucy VTON에 사람 영상과 옷 사진을 보내는 중입니다. 키가 없으면 여기서 멈춥니다."
+    note = "\(summary). iKawn에 이 결론만 보내는 중입니다."
     do {
-      let worn = try await DecartWearClient.wear(
-        serverBase: decartServer,
-        personVideo: clip.video,
+      let worn = try await IkawnWearClient.wear(
+        serverBase: wearServer,
+        personJPEG: personJPEG,
         garmentJPEG: garmentJPEG,
-        category: garment.category,
-        fitNote: FitCalculator.decartFitNote(body: store.body, category: garment.category, size: size)
+        prompt: FitCalculator.ikawnInstruction(body: store.body, category: garment.category, size: size)
       )
       let result = FitCalculator.fit(body: store.body, category: garment.category, size: size)
       let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
       session.applyWornFrame(
         image: worn,
-        map: clip.map,
+        map: shot.map,
         category: garment.category,
         widthScale: result.widthScale,
         lengthScale: length
       )
-      note = "입은 영상을 붙였습니다. 가만히 있으면 그 장면이 유지되고, 움직이면 그 움직임만 이어집니다."
+      note = "\(summary). 옷 구간만 붙였습니다. 얼굴·손·맨살은 실시간 카메라이고, 움직임은 이 장면에서 이어집니다."
     } catch {
       note = error.localizedDescription
     }

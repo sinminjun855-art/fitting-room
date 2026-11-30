@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 import { cutoutGarment } from "../../lib/cutoutGarment.ts"
-import { BOOTSTRAP_HOLD_MS, runDecartBootstrap } from "../../lib/decartBootstrap.ts"
 import { drawGarment } from "../../lib/drawGarment.ts"
 import { getBodyProfile, listGarments } from "../../lib/db.ts"
 import { fitGarment, type FitResult, type ZoneFit } from "../../lib/fit.ts"
@@ -123,7 +122,7 @@ function drawFit(
   })
   if (!garment) return "no-image"
   const baseScale = garment.category === "bottom" ? BOTTOM_WIDTH_SCALE : TOP_WIDTH_SCALE
-  // 세션이 있으면 카메라로 움직임만 읽고, Decart 착용 샷 픽셀을 워프한다(3D world 복원 포함).
+  // 세션이 있으면 카메라로 움직임만 읽고, 고정한 착용 샷 픽셀을 워프한다.
   if (session) {
     const ok = drawSessionWarp(
       ctx,
@@ -219,14 +218,12 @@ export function TryOnScreen() {
   const [ready, setReady] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
   const [aiNote, setAiNote] = useState<string | null>(null)
-  const [holdSeconds, setHoldSeconds] = useState<number | null>(null)
   const fitSessionRef = useRef<FitSession | null>(null)
   const basePoseRef = useRef<DriftPoint[] | null>(null)
   const bootstrapBusyRef = useRef(false)
   const bootstrapAbortRef = useRef<AbortController | null>(null)
   const autoBootstrappedRef = useRef(false)
   const lastDriftCallRef = useRef(0)
-  const runBootstrapRef = useRef<(reason: "start" | "drift") => Promise<void>>(async () => undefined)
 
   const selected = garments.find((item) => item.id === garmentId) ?? null
 
@@ -379,19 +376,14 @@ export function TryOnScreen() {
             scaleRef.current,
           )
           if (!bootstrapBusyRef.current && !photoModeRef.current) {
-            if (!autoBootstrappedRef.current && landmarks && garmentRef.current && templateRef.current) {
-              autoBootstrappedRef.current = true
-              void runBootstrapRef.current("start")
-            } else if (
+            if (
               sessionActive &&
               landmarks &&
               poseDrift(basePoseRef.current, landmarks) > POSE_DRIFT_THRESHOLD &&
               now - lastDriftCallRef.current > 8000
             ) {
               lastDriftCallRef.current = now
-              setAiNote("움직임이 커서 착용을 다시 맞춥니다. 약 5초 동안 가만히 서 주세요.")
-              setGuide("움직임이 큽니다. 다시 맞추는 동안 가만히 서 주세요.")
-              void runBootstrapRef.current("drift")
+              setAiNote("움직임이 큽니다. 웹에서는 착용 모델을 다시 부르지 않습니다.")
             }
           }
           if (!bootstrapBusyRef.current && status !== guideStatusRef.current) {
@@ -483,93 +475,11 @@ export function TryOnScreen() {
   }
   const badges = fit && selected ? zonesFor(selected.category, fit) : []
 
-  async function bootstrapSession(reason: "start" | "drift") {
-    const video = videoRef.current
-    const garment = garmentRef.current
-    if (bootstrapBusyRef.current || photoModeRef.current) return
-    if (!video || video.readyState < 2 || !garment) {
-      setAiNote("카메라가 준비된 뒤 다시 눌러 주세요.")
-      return
-    }
-    const captureVideo = video as HTMLVideoElement & {
-      captureStream?: () => MediaStream
-      mozCaptureStream?: () => MediaStream
-    }
-    const rawStream =
-      typeof captureVideo.captureStream === "function"
-        ? captureVideo.captureStream()
-        : typeof captureVideo.mozCaptureStream === "function"
-          ? captureVideo.mozCaptureStream()
-          : null
-    // 원본 카메라 트랙을 끄지 않도록 복제본만 Decart로 보낸다.
-    const stream = rawStream
-      ? new MediaStream(rawStream.getVideoTracks().map((track: MediaStreamTrack) => track.clone()))
-      : null
-    if (!stream || stream.getVideoTracks().length === 0) {
-      setAiNote("이 브라우저에서는 카메라 스트림을 Decart로 보내지 못합니다.")
-      return
-    }
-    const requestedId = garment.id
-    bootstrapBusyRef.current = true
-    setAiBusy(true)
-    const holdMessage =
-      reason === "drift"
-        ? "움직임이 커서 다시 맞춥니다. 약 5초 동안 가만히 서 주세요."
-        : "착용 샷을 만드는 중입니다. 약 5초 동안 가만히 서 주세요."
-    setAiNote(holdMessage)
-    setGuide(holdMessage)
-    const startedAt = performance.now()
-    setHoldSeconds(Math.ceil(BOOTSTRAP_HOLD_MS / 1000))
-    const tick = window.setInterval(() => {
-      const left = Math.max(0, Math.ceil((BOOTSTRAP_HOLD_MS - (performance.now() - startedAt)) / 1000))
-      setHoldSeconds(left)
-    }, 250)
-    bootstrapAbortRef.current?.abort()
-    const abort = new AbortController()
-    bootstrapAbortRef.current = abort
-    try {
-      const result = await runDecartBootstrap({
-        cameraStream: stream,
-        garmentBlob: garment.frontImage,
-        category: garment.category,
-        signal: abort.signal,
-      })
-      if (garmentRef.current?.id !== requestedId) return
-      const pose = await detectPoseImage(await loadImage(result.imageDataUrl)).catch(() => null)
-      const live = poseTrackRef.current.sample(performance.now())
-      const base = pose?.landmarks ?? live?.landmarks
-      const baseWorld = pose?.worldLandmarks ?? live?.world ?? base
-      if (!base || base.length < 29) {
-        setAiNote("착용 샷에서 자세를 읽지 못했습니다. 가만히 선 채로 다시 맞춰 주세요.")
-        return
-      }
-      const image = await loadImage(result.imageDataUrl)
-      basePoseRef.current = copyLandmarks(base)
-      fitSessionRef.current = {
-        image,
-        width: image.naturalWidth || result.width,
-        height: image.naturalHeight || result.height,
-        base: copyLandmarks(base),
-        baseWorld: copyLandmarks(baseWorld ?? base),
-        category: garment.category,
-      }
-      setAiNote("3D 포즈로 착용 샷 픽셀이 따라갑니다. 크게 움직이면 다시 맞춥니다.")
-      setGuide(GUIDE.placed)
-      guideStatusRef.current = "placed"
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "착용 샷을 만들지 못했습니다."
-      if (message !== "cancelled") setAiNote(message)
-    } finally {
-      window.clearInterval(tick)
-      setHoldSeconds(null)
-      bootstrapBusyRef.current = false
-      setAiBusy(false)
-      for (const track of stream.getTracks()) track.stop()
-    }
+  function explainWearMoved() {
+    setAiNote("착용 생성은 아이폰 앱에서 합니다. 고른 사이즈와 신체 치수를 비교한 뒤 iKawn에 품·기장만 보냅니다.")
   }
-  runBootstrapRef.current = bootstrapSession
 
-  /** Decart 없이 워프만 검증: 현재 카메라 프레임을 입은 데이터처럼 고정한 뒤 움직임만 반영한다. */
+  /** 현재 카메라 프레임을 입은 데이터처럼 고정한 뒤 움직임만 반영한다. */
   async function bootstrapMotionTest() {
     const video = videoRef.current
     const garment = garmentRef.current
@@ -604,7 +514,7 @@ export function TryOnScreen() {
         category: garment.category,
       }
       autoBootstrappedRef.current = true
-      setAiNote("움직임 테스트(3D heavy): 카메라 포즈만으로 고정 화면 픽셀이 움직입니다. Decart는 쓰지 않았습니다.")
+      setAiNote("움직임 테스트: 카메라 포즈만으로 고정 화면 픽셀이 움직입니다.")
       setGuide(GUIDE.placed)
       guideStatusRef.current = "placed"
     } catch {
@@ -645,7 +555,7 @@ export function TryOnScreen() {
         </p>
         {aiBusy ? (
           <p className="measure-hold" role="alert">
-            {holdSeconds !== null ? `가만히 서 주세요 · ${holdSeconds}초` : "가만히 서 주세요"}
+            가만히 서 주세요
           </p>
         ) : null}
         {aiNote ? <p className="measure-note">{aiNote}</p> : null}
@@ -692,11 +602,11 @@ export function TryOnScreen() {
         ) : null}
         {garments.length > 0 && !photoMode ? (
           <>
-            <button type="button" className="primary" disabled={aiBusy} onClick={() => void bootstrapSession("start")}>
-              {aiBusy ? "가만히 서 주세요" : "Decart 착용 샷 맞추기"}
+            <button type="button" className="primary" onClick={explainWearMoved}>
+              착용은 아이폰 앱
             </button>
             <button type="button" className="back light" disabled={aiBusy} onClick={() => void bootstrapMotionTest()}>
-              움직임만 테스트 (Decart 없이)
+              움직임만 테스트
             </button>
           </>
         ) : null}

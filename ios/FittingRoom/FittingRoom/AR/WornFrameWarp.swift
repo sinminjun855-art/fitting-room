@@ -3,7 +3,7 @@ import RealityKit
 import simd
 import UIKit
 
-/// Decart가 만든 입은 장면을 카메라 평면에 붙이고, 관절이 화면에서 움직인 만큼만 픽셀을 옮긴다.
+/// 입은 사진 한 장을 카메라 평면에 붙이고, 관절이 화면에서 움직인 만큼만 옷 픽셀을 옮긴다.
 enum WornFrameWarp {
   static func make(
     joints: JointSnapshot,

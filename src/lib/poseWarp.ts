@@ -8,7 +8,7 @@ export type PoseLandmark = {
   visibility?: number
 }
 
-/** Decart(또는 테스트)로 만든 입은 프레임 + 그 순간의 포즈(2D·3D). */
+/** 입은 프레임 한 장 + 그 순간의 포즈(2D·3D). */
 export type FitSession = {
   image: CanvasImageSource
   width: number
