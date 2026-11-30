@@ -4,6 +4,21 @@ enum FitCalculator {
   private static let minScale: Float = 0.82
   private static let maxScale: Float = 1.45
 
+  static func lengthWearScale(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> Float {
+    guard let garment = size.lengthCm, let height = body.height.manualCm, height > 0 else { return 1 }
+    let bodyCm: Float
+    switch category {
+    case .bottom:
+      bodyCm = Float(body.inseam.confirmedCm ?? Int(Float(height) * 0.45))
+    case .dress:
+      bodyCm = Float(height) * 0.62
+    default:
+      bodyCm = Float(height) * 0.28
+    }
+    guard bodyCm > 1 else { return 1 }
+    return min(1.35, max(0.85, Float(garment) / bodyCm))
+  }
+
   static func fit(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> FitResult {
     let chest = confirmed(body.chest)
     let shoulder = confirmed(body.shoulder)

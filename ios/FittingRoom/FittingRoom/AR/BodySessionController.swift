@@ -17,6 +17,7 @@ final class BodySessionController: NSObject, ObservableObject {
   private var garmentEntity: ModelEntity?
   private var garmentTexture: TextureResource?
   private var widthScale: Float = 1
+  private var lengthScale: Float = 1
   private var category: GarmentCategory = .top
   private var frameTimes: [CFTimeInterval] = []
   private var skeletonDots: [ModelEntity] = []
@@ -42,14 +43,32 @@ final class BodySessionController: NSObject, ObservableObject {
     arView.session.pause()
   }
 
-  func applyGarment(image: UIImage?, category: GarmentCategory, widthScale: Float) {
+  func applyGarment(image: UIImage?, category: GarmentCategory, widthScale: Float, lengthScale: Float) {
     self.category = category
     self.widthScale = max(0.82, min(1.45, widthScale))
+    self.lengthScale = max(0.85, min(1.35, lengthScale))
+    setWornImage(image)
+  }
+
+  func updateFit(category: GarmentCategory, widthScale: Float, lengthScale: Float) {
+    self.category = category
+    self.widthScale = max(0.82, min(1.45, widthScale))
+    self.lengthScale = max(0.85, min(1.35, lengthScale))
+  }
+
+  func setWornImage(_ image: UIImage?) {
     if let image, let cgImage = image.cgImage {
       garmentTexture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color))
-    } else {
-      garmentTexture = nil
     }
+  }
+
+  func capturePersonJPEG() -> Data? {
+    guard let frame = arView.session.currentFrame else { return nil }
+    let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
+    let context = CIContext()
+    guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
+    let image = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
+    return image.jpegData(compressionQuality: 0.85)
   }
 
   /// 움직임 테스트: 현재 카메라 프레임을 텍스처로 쓴다.
@@ -86,7 +105,8 @@ final class BodySessionController: NSObject, ObservableObject {
       joints: joints,
       texture: garmentTexture,
       category: category,
-      widthScale: widthScale
+      widthScale: widthScale,
+      lengthScale: lengthScale
     ) else { return }
 
     garmentEntity?.removeFromParent()
