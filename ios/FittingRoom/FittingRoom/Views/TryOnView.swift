@@ -182,14 +182,16 @@ struct TryOnView: View {
       )
       let result = FitCalculator.fit(body: store.body, category: garment.category, size: size)
       let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
-      session.applyWornFrame(
+      let placed = session.applyWornFrame(
         image: worn,
-        map: shot.map,
+        map: WearUVMap.generatedPortrait(category: garment.category),
         category: garment.category,
         widthScale: result.widthScale,
         lengthScale: length
       )
-      note = "\(summary). 옷 구간만 붙였습니다. 얼굴·손·맨살은 실시간 카메라이고, 움직임은 이 장면에서 이어집니다."
+      note = placed
+        ? "\(summary). 입은 사진의 옷 구간을 몸에 붙였습니다. 얼굴·손·맨살은 실시간 카메라입니다."
+        : "\(summary). 사진은 받았지만 아직 몸에 붙지 않았습니다. 전신이 나오게 선 상태를 유지해 주세요."
     } catch {
       note = error.localizedDescription
     }

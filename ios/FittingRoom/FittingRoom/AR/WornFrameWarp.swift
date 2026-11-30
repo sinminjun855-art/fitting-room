@@ -58,6 +58,29 @@ enum WornFrameWarp {
     return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
   }
 
+  /// 관절 메시가 실패해도 입은 사진의 옷 구간을 카메라 앞에 보여 준다.
+  static func billboard(frame: ARFrame, texture: TextureResource, category: GarmentCategory) -> ModelEntity? {
+    let camera = frame.camera.transform
+    let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
+    let right = simd_normalize(SIMD3<Float>(camera.columns.0.x, camera.columns.0.y, camera.columns.0.z))
+    let up = simd_normalize(SIMD3<Float>(camera.columns.1.x, camera.columns.1.y, camera.columns.1.z))
+    let center = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z) + forward * 1.05
+    let halfW: Float = 0.24
+    let halfH: Float = category == .bottom ? 0.30 : 0.28
+    let band = WearUVMap.generatedPortrait(category: category)
+    return entity(
+      positions: [
+        center - right * halfW + up * halfH,
+        center + right * halfW + up * halfH,
+        center + right * halfW - up * halfH,
+        center - right * halfW - up * halfH,
+      ],
+      uvs: [band.leftShoulder, band.rightShoulder, band.rightHip, band.leftHip],
+      indices: [0, 1, 2, 0, 2, 3],
+      texture: texture
+    )
+  }
+
   private struct Quad {
     var topLeft: CGPoint
     var topRight: CGPoint

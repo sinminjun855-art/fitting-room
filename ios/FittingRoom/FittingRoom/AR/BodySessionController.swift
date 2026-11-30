@@ -58,18 +58,24 @@ final class BodySessionController: NSObject, ObservableObject {
     garmentEntity = nil
   }
 
+  @discardableResult
   func applyWornFrame(
     image: UIImage,
     map: WearUVMap,
     category: GarmentCategory,
     widthScale: Float,
     lengthScale: Float
-  ) {
+  ) -> Bool {
     self.category = category
     self.widthScale = max(0.82, min(1.45, widthScale))
     self.lengthScale = max(0.85, min(1.35, lengthScale))
     wearMap = map
-    setWornImage(image)
+    guard setWornImage(image) else { return false }
+    guard let frame = arView.session.currentFrame else { return false }
+    let bodies = frame.anchors.compactMap { $0 as? ARBodyAnchor }
+    guard let body = chooseBody(bodies, camera: frame.camera.transform) ?? bodies.first else { return false }
+    updateGarment(bodyAnchor: body)
+    return garmentEntity != nil
   }
 
   func updateFit(category: GarmentCategory, widthScale: Float, lengthScale: Float) {
@@ -78,10 +84,38 @@ final class BodySessionController: NSObject, ObservableObject {
     self.lengthScale = max(0.85, min(1.35, lengthScale))
   }
 
-  func setWornImage(_ image: UIImage?) {
-    if let image, let cgImage = image.cgImage {
-      garmentTexture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color))
+  @discardableResult
+  func setWornImage(_ image: UIImage?) -> Bool {
+    guard let image, let cgImage = rasterized(image) else {
+      garmentTexture = nil
+      return false
     }
+    guard let texture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color)) else {
+      garmentTexture = nil
+      return false
+    }
+    garmentTexture = texture
+    return true
+  }
+
+  /// 받은 JPEG의 방향을 픽셀에 구워서 RealityKit이 그대로 붙이게 한다.
+  private func rasterized(_ image: UIImage) -> CGImage? {
+    let longest = max(image.size.width, image.size.height)
+    let scale = min(1, 1280 / max(longest, 1))
+    let size = CGSize(
+      width: max(2, floor(image.size.width * scale)),
+      height: max(2, floor(image.size.height * scale))
+    )
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let rendered = renderer.image { _ in
+      UIColor.black.setFill()
+      UIRectFill(CGRect(origin: .zero, size: size))
+      image.draw(in: CGRect(origin: .zero, size: size))
+    }
+    return rendered.cgImage
   }
 
   private func snapshotCanvas() -> (image: UIImage, map: WearUVMap)? {
@@ -213,19 +247,21 @@ final class BodySessionController: NSObject, ObservableObject {
       let texture = garmentTexture,
       let map = wearMap,
       let frame = arView.session.currentFrame,
-      arView.bounds.width > 2,
-      let mesh = WornFrameWarp.make(
-        joints: stable,
-        bodyAnchor: bodyAnchor,
-        frame: frame,
-        viewport: arView.bounds.size,
-        base: map,
-        texture: texture,
-        category: category,
-        widthScale: widthScale,
-        lengthScale: lengthScale
-      )
+      arView.bounds.width > 2
     else { return }
+    let viewport = arView.bounds.size
+    let mesh = WornFrameWarp.make(
+      joints: stable,
+      bodyAnchor: bodyAnchor,
+      frame: frame,
+      viewport: viewport,
+      base: map,
+      texture: texture,
+      category: category,
+      widthScale: widthScale,
+      lengthScale: lengthScale
+    ) ?? WornFrameWarp.billboard(frame: frame, texture: texture, category: category)
+    guard let mesh else { return }
     garmentEntity?.removeFromParent()
     let anchor = ensureVideoAnchor()
     anchor.addChild(mesh)
