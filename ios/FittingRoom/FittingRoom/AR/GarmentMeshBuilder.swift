@@ -54,8 +54,8 @@ enum GarmentMeshBuilder {
         let v0 = Float(r) / Float(rows) * 0.55
         let v1 = Float(r + 1) / Float(rows) * 0.55
         addQuad(a, b, e, d,
-                uvA: SIMD2(u0, v0), uvB: SIMD2(u1, v0),
-                uvC: SIMD2(u1, v1), uvD: SIMD2(u0, v1))
+                uvA: SIMD2<Float>(u0, v0), uvB: SIMD2<Float>(u1, v0),
+                uvC: SIMD2<Float>(u1, v1), uvD: SIMD2<Float>(u0, v1))
       }
     }
 
@@ -128,13 +128,12 @@ enum GarmentMeshBuilder {
         let e = p1 + n1 * (-h1 + 2 * h1 * u1)
         let base = UInt32(positions.count)
         positions.append(contentsOf: [a, b, e, d])
-        let sleeveU = left ? 0.05 : 0.75
-        uvs.append(contentsOf: [
-          SIMD2(sleeveU + u0 * 0.2, 0.55 + t0 * 0.4),
-          SIMD2(sleeveU + u1 * 0.2, 0.55 + t0 * 0.4),
-          SIMD2(sleeveU + u1 * 0.2, 0.55 + t1 * 0.4),
-          SIMD2(sleeveU + u0 * 0.2, 0.55 + t1 * 0.4),
-        ])
+        let sleeveU: Float = left ? 0.05 : 0.75
+        let uvA = SIMD2<Float>(sleeveU + u0 * 0.2, 0.55 + t0 * 0.4)
+        let uvB = SIMD2<Float>(sleeveU + u1 * 0.2, 0.55 + t0 * 0.4)
+        let uvC = SIMD2<Float>(sleeveU + u1 * 0.2, 0.55 + t1 * 0.4)
+        let uvD = SIMD2<Float>(sleeveU + u0 * 0.2, 0.55 + t1 * 0.4)
+        uvs.append(contentsOf: [uvA, uvB, uvC, uvD])
         indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
       }
     }
