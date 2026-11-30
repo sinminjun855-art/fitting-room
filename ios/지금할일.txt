@@ -1,0 +1,20 @@
+ARKit 실기기 테스트 — 지금 남은 것 (1분)
+
+1) 브라우저가 열렸으면 https://github.com/login/device 에서
+   코드 입력: 950F-2201
+   (만료됐으면 아래 2번 스크립트가 새 코드를 띄움)
+
+2) PowerShell에서 프로젝트 폴더로 이동 후 실행:
+
+   powershell -ExecutionPolicy Bypass -File "ios\scripts\enable-ci-and-build.ps1"
+
+   → 브라우저 Continue → IPA가 Downloads\FittingRoom-ipa 에 내려옴
+
+3) Sideloadly 설치 (이미 받으면 실행):
+   %USERPROFILE%\Downloads\FittingRoom-tools\SideloadlySetup.exe
+
+4) Sideloadly에 IPA + 무료 Apple ID → Start → 아이폰에서 신뢰 후 실행
+   폰을 세워 두고 후면 카메라 앞에 전신으로 서기
+
+저장소: https://github.com/sinminjun855-art/fitting-room
+가이드: ios/README.md

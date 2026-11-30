@@ -1,0 +1,77 @@
+# 맥 없이 unsigned IPA 생성 → Windows Sideloadly + 무료 Apple ID로 아이폰 설치
+name: Build iOS IPA (unsigned)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "16"
+
+      - name: Show environment
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project ios/FittingRoom/FittingRoom.xcodeproj
+
+      - name: Build unsigned .app
+        working-directory: ios/FittingRoom
+        run: |
+          set -euo pipefail
+          set -o pipefail
+          xcodebuild \
+            -project FittingRoom.xcodeproj \
+            -scheme FittingRoom \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ASSETCATALOG_COMPILER_APPICON_NAME="" \
+            clean build 2>&1 | tee build.log
+
+      - name: Package IPA
+        working-directory: ios/FittingRoom
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find DerivedData -name "FittingRoom.app" -type d | head -n 1)
+          echo "APP_PATH=$APP_PATH"
+          test -n "$APP_PATH"
+          rm -rf Payload FittingRoom-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qr FittingRoom-unsigned.ipa Payload
+          ls -lh FittingRoom-unsigned.ipa
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp FittingRoom-unsigned.ipa "$GITHUB_WORKSPACE/dist/"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FittingRoom-unsigned-ipa
+          path: dist/FittingRoom-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FittingRoom-build-log
+          path: ios/FittingRoom/build.log
+          if-no-files-found: ignore
