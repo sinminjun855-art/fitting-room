@@ -5,6 +5,8 @@ import simd
 enum BodyJoint: String, CaseIterable {
   case hips = "hips_joint"
   case spine7 = "spine_7_joint"
+  case neck = "neck_1_joint"
+  case head = "head_joint"
   case leftShoulder = "left_shoulder_1_joint"
   case rightShoulder = "right_shoulder_1_joint"
   case leftElbow = "left_forearm_joint"
@@ -57,6 +59,8 @@ struct WearUVMap {
   var rightKnee: SIMD2<Float>
   var leftFoot: SIMD2<Float>
   var rightFoot: SIMD2<Float>
+  var neck: SIMD2<Float>
+  var head: SIMD2<Float>
 }
 
 /// 한 프레임만 관절이 튀면 옷이 얼굴·바닥까지 커진다. 어깨너비를 사람 범위에 고정한다.

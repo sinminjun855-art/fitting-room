@@ -21,7 +21,8 @@ enum DecartWearClient {
     serverBase: String,
     personVideo: Data,
     garmentJPEG: Data,
-    category: GarmentCategory
+    category: GarmentCategory,
+    fitNote: String
   ) async throws -> UIImage {
     let base = serverBase.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     guard let url = URL(string: base + "/api/decart/wear") else {
@@ -35,6 +36,7 @@ enum DecartWearClient {
       "personVideoBase64": personVideo.base64EncodedString(),
       "garmentBase64": garmentJPEG.base64EncodedString(),
       "category": category.rawValue,
+      "fitNote": fitNote,
     ]
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
 

@@ -14,6 +14,7 @@ final class BodySessionController: NSObject, ObservableObject {
   @Published private(set) var latestJoints: JointSnapshot?
 
   private var bodyAnchorEntity: AnchorEntity?
+  private var videoAnchor: AnchorEntity?
   private var garmentEntity: ModelEntity?
   private var garmentTexture: TextureResource?
   private var widthScale: Float = 1
@@ -49,8 +50,11 @@ final class BodySessionController: NSObject, ObservableObject {
     self.category = category
     self.widthScale = max(0.82, min(1.45, widthScale))
     self.lengthScale = max(0.85, min(1.35, lengthScale))
+    _ = image
     wearMap = nil
-    setWornImage(image)
+    garmentTexture = nil
+    garmentEntity?.removeFromParent()
+    garmentEntity = nil
   }
 
   func applyWornFrame(
@@ -133,19 +137,23 @@ final class BodySessionController: NSObject, ObservableObject {
         min(0.98, max(0.02, Float(y / canvasSize.height)))
       )
     }
+    let shoulderUV = (SIMD2<Float>(0.32, 0.32) + SIMD2<Float>(0.68, 0.32)) * 0.5
+    let hipUV = (SIMD2<Float>(0.38, 0.58) + SIMD2<Float>(0.62, 0.58)) * 0.5
     let map = WearUVMap(
-      leftShoulder: project(.leftShoulder, fallback: SIMD2(0.32, 0.28)),
-      rightShoulder: project(.rightShoulder, fallback: SIMD2(0.68, 0.28)),
-      leftHip: project(.leftHip, fallback: SIMD2(0.38, 0.55)),
-      rightHip: project(.rightHip, fallback: SIMD2(0.62, 0.55)),
-      leftElbow: project(.leftElbow, fallback: SIMD2(0.22, 0.42)),
-      rightElbow: project(.rightElbow, fallback: SIMD2(0.78, 0.42)),
-      leftHand: project(.leftHand, fallback: SIMD2(0.16, 0.58)),
-      rightHand: project(.rightHand, fallback: SIMD2(0.84, 0.58)),
-      leftKnee: project(.leftKnee, fallback: SIMD2(0.40, 0.72)),
-      rightKnee: project(.rightKnee, fallback: SIMD2(0.60, 0.72)),
+      leftShoulder: project(.leftShoulder, fallback: SIMD2(0.32, 0.32)),
+      rightShoulder: project(.rightShoulder, fallback: SIMD2(0.68, 0.32)),
+      leftHip: project(.leftHip, fallback: SIMD2(0.38, 0.58)),
+      rightHip: project(.rightHip, fallback: SIMD2(0.62, 0.58)),
+      leftElbow: project(.leftElbow, fallback: SIMD2(0.22, 0.46)),
+      rightElbow: project(.rightElbow, fallback: SIMD2(0.78, 0.46)),
+      leftHand: project(.leftHand, fallback: SIMD2(0.16, 0.60)),
+      rightHand: project(.rightHand, fallback: SIMD2(0.84, 0.60)),
+      leftKnee: project(.leftKnee, fallback: SIMD2(0.40, 0.74)),
+      rightKnee: project(.rightKnee, fallback: SIMD2(0.60, 0.74)),
       leftFoot: project(.leftFoot, fallback: SIMD2(0.40, 0.92)),
-      rightFoot: project(.rightFoot, fallback: SIMD2(0.60, 0.92))
+      rightFoot: project(.rightFoot, fallback: SIMD2(0.60, 0.92)),
+      neck: project(.neck, fallback: shoulderUV + (shoulderUV - hipUV) * 0.22),
+      head: project(.head, fallback: shoulderUV + (shoulderUV - hipUV) * 0.48)
     )
     return (canvas, map)
   }
@@ -205,43 +213,63 @@ final class BodySessionController: NSObject, ObservableObject {
     }
     if trackedBodyID != bodyAnchor.identifier {
       stabilizer.reset()
+      trackedBodyID = bodyAnchor.identifier
+      clearSkeleton()
     }
     let stable = stabilizer.stabilize(joints)
     latestJoints = stable
     bodyDetected = true
 
-    if trackedBodyID != bodyAnchor.identifier {
-      arView.scene.anchors.removeAll()
+    if showSkeleton {
+      ensureBodyAnchor(bodyAnchor)
+      if let parent = bodyAnchorEntity {
+        drawSkeleton(joints: stable, parent: parent)
+      }
+    } else {
+      clearSkeleton()
+    }
+
+    garmentEntity?.removeFromParent()
+    garmentEntity = nil
+    guard
+      let texture = garmentTexture,
+      let map = wearMap,
+      let frame = arView.session.currentFrame,
+      arView.bounds.width > 2
+    else { return }
+    guard let mesh = WornFrameWarp.make(
+      joints: stable,
+      bodyAnchor: bodyAnchor,
+      frame: frame,
+      viewport: arView.bounds.size,
+      base: map,
+      texture: texture,
+      category: category,
+      widthScale: widthScale,
+      lengthScale: lengthScale
+    ) else { return }
+    let anchor = ensureVideoAnchor()
+    anchor.addChild(mesh)
+    garmentEntity = mesh
+  }
+
+  private func ensureBodyAnchor(_ bodyAnchor: ARBodyAnchor) {
+    if bodyAnchorEntity == nil || trackedBodyID != bodyAnchor.identifier {
+      bodyAnchorEntity?.removeFromParent()
       let anchor = AnchorEntity(anchor: bodyAnchor)
       anchor.name = "body-anchor"
       arView.scene.addAnchor(anchor)
       bodyAnchorEntity = anchor
-      trackedBodyID = bodyAnchor.identifier
-      garmentEntity = nil
-      clearSkeleton()
     }
+  }
 
-    guard let parent = bodyAnchorEntity else { return }
-    let shoulderMid = shoulderCenter(stable)
-    guard let meshEntity = GarmentMeshBuilder.make(
-      joints: stable,
-      texture: garmentTexture,
-      category: category,
-      widthScale: widthScale,
-      lengthScale: lengthScale,
-      wearMap: wearMap,
-      towardCamera: cameraDirection(bodyAnchor: bodyAnchor, shoulderMid: shoulderMid)
-    ) else { return }
-
-    garmentEntity?.removeFromParent()
-    parent.addChild(meshEntity)
-    garmentEntity = meshEntity
-
-    if showSkeleton {
-      drawSkeleton(joints: stable, parent: parent)
-    } else {
-      clearSkeleton()
-    }
+  private func ensureVideoAnchor() -> AnchorEntity {
+    if let videoAnchor { return videoAnchor }
+    let anchor = AnchorEntity(world: matrix_identity_float4x4)
+    anchor.name = "worn-video"
+    arView.scene.addAnchor(anchor)
+    videoAnchor = anchor
+    return anchor
   }
 
   private func drawSkeleton(joints: JointSnapshot, parent: Entity) {

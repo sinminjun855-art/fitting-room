@@ -65,6 +65,7 @@ async function handleWear(req: IncomingMessage, res: ServerResponse, apiKey: str
       personVideoBase64?: string
       garmentBase64?: string
       category?: string
+      fitNote?: string
     }
     if (!payload.personVideoBase64 || !payload.garmentBase64) {
       send(res, 400, { error: "personVideoBase64와 garmentBase64가 필요합니다." })
@@ -75,7 +76,7 @@ async function handleWear(req: IncomingMessage, res: ServerResponse, apiKey: str
     const client = createDecartClient({ apiKey })
     const result = await client.queue.submitAndPoll({
       model: models.video("lucy-vton-latest"),
-      prompt: wearPrompt(payload.category ?? "top"),
+      prompt: wearPrompt(payload.category ?? "top", payload.fitNote),
       data: new Blob([new Uint8Array(person)], { type: "video/mp4" }),
       reference_image: new Blob([new Uint8Array(garment)], { type: "image/jpeg" }),
       enhance_prompt: false,
@@ -94,17 +95,16 @@ async function handleWear(req: IncomingMessage, res: ServerResponse, apiKey: str
   }
 }
 
-function wearPrompt(category: string) {
-  if (category === "bottom") {
-    return "Substitute the current bottoms with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
-  }
-  if (category === "dress") {
-    return "Substitute the current outfit with this dress from the reference image. Keep the person's pose, body shape, and face unchanged."
-  }
-  if (category === "outer") {
-    return "Substitute the current top with this outerwear from the reference image. Keep the person's pose, body shape, and face unchanged."
-  }
-  return "Substitute the current top with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
+function wearPrompt(category: string, fitNote?: string) {
+  const base = category === "bottom"
+    ? "Substitute the current bottoms with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
+    : category === "dress"
+      ? "Substitute the current outfit with this dress from the reference image. Keep the person's pose, body shape, and face unchanged."
+      : category === "outer"
+        ? "Substitute the current top with this outerwear from the reference image. Keep the person's pose, body shape, and face unchanged."
+        : "Substitute the current top with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
+  const note = (fitNote ?? "").replace(/[^A-Za-z0-9.,\s-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 600)
+  return note ? `${base} ${note}` : base
 }
 
 function readBody(req: IncomingMessage, maxChars: number) {

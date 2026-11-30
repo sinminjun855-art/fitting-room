@@ -19,6 +19,48 @@ enum FitCalculator {
     return min(1.35, max(0.85, Float(garment) / bodyCm))
   }
 
+  /// Lucy VTON 프롬프트에 붙일 치수. 생성 영상이 이 사이즈로 입혀지게 한다.
+  static func decartFitNote(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> String {
+    var parts: [String] = ["Size label \(size.label)."]
+    func add(_ name: String, _ value: Int?) {
+      if let value { parts.append("\(name) \(value) cm.") }
+    }
+    add("Garment chest", size.chestCm)
+    add("Garment shoulder", size.shoulderCm)
+    add("Garment waist", size.waistCm)
+    add("Garment hip", size.hipCm)
+    add("Garment length", size.lengthCm)
+    add("Garment sleeve", size.sleeveCm)
+    add("Garment inseam", size.inseamCm)
+    add("Wearer height", body.height.confirmedCm)
+    add("Wearer chest", body.chest.confirmedCm)
+    add("Wearer shoulder", body.shoulder.confirmedCm)
+    add("Wearer waist", body.waist.confirmedCm)
+    add("Wearer hip", body.hip.confirmedCm)
+    let width = fit(body: body, category: category, size: size).widthScale
+    let length = lengthWearScale(body: body, category: category, size: size)
+    let widthWords: String
+    if width > 1.06 {
+      widthWords = "looser than the body"
+    } else if width < 0.94 {
+      widthWords = "snug on the body"
+    } else {
+      widthWords = "close to the body width"
+    }
+    let lengthWords: String
+    if length > 1.06 {
+      lengthWords = "longer than this wearer's usual length"
+    } else if length < 0.94 {
+      lengthWords = "shorter than this wearer's usual length"
+    } else {
+      lengthWords = "matching this wearer's length"
+    }
+    let region = category == .bottom ? "from the waist to the ankles" : (category == .dress ? "from the shoulders to below the knees" : "from the base of the neck to the hips")
+    parts.append("Fit the garment \(widthWords) and \(lengthWords).")
+    parts.append("Place it \(region). Do not cover the face, hair, or neck skin.")
+    return parts.joined(separator: " ")
+  }
+
   static func fit(body: BodyProfile, category: GarmentCategory, size: GarmentSize) -> FitResult {
     let chest = confirmed(body.chest)
     let shoulder = confirmed(body.shoulder)

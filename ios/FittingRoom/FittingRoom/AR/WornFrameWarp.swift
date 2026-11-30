@@ -1,0 +1,369 @@
+import ARKit
+import RealityKit
+import simd
+import UIKit
+
+/// Decart가 만든 입은 장면을 카메라 평면에 붙이고, 관절이 화면에서 움직인 만큼만 픽셀을 옮긴다.
+enum WornFrameWarp {
+  static func make(
+    joints: JointSnapshot,
+    bodyAnchor: ARBodyAnchor,
+    frame: ARFrame,
+    viewport: CGSize,
+    base: WearUVMap,
+    texture: TextureResource,
+    category: GarmentCategory,
+    widthScale: Float,
+    lengthScale: Float
+  ) -> ModelEntity? {
+    let projector = Projector(joints: joints, body: bodyAnchor, frame: frame, viewport: viewport)
+    var positions: [SIMD3<Float>] = []
+    var uvs: [SIMD2<Float>] = []
+    var indices: [UInt32] = []
+    let span = shoulderSpan(projector) ?? 80
+    let half = min(72, max(10, span * 0.16 * CGFloat(widthScale)))
+
+    if category == .bottom {
+      addLeg(projector, .leftHip, .leftKnee, .leftFoot, base.leftHip, base.leftKnee, base.leftFoot, lengthScale, half, &positions, &uvs, &indices)
+      addLeg(projector, .rightHip, .rightKnee, .rightFoot, base.rightHip, base.rightKnee, base.rightFoot, lengthScale, half, &positions, &uvs, &indices)
+    } else {
+      guard let shirt = shirtQuad(projector, base: base, widthScale: widthScale, lengthScale: lengthScale, toFeet: category == .dress) else {
+        return nil
+      }
+      addHead(projector, shirt: shirt, base: base, &positions, &uvs, &indices)
+      if !addGrid(shirt, projector, &positions, &uvs, &indices) { return nil }
+      addRibbon(
+        points: chain(projector, .leftShoulder, .leftElbow, .leftHand),
+        uvs: [base.leftShoulder, base.leftElbow, base.leftHand],
+        halfWidth: half,
+        projector: projector,
+        positions: &positions,
+        uvs: &uvs,
+        indices: &indices
+      )
+      addRibbon(
+        points: chain(projector, .rightShoulder, .rightElbow, .rightHand),
+        uvs: [base.rightShoulder, base.rightElbow, base.rightHand],
+        halfWidth: half,
+        projector: projector,
+        positions: &positions,
+        uvs: &uvs,
+        indices: &indices
+      )
+      if category == .dress {
+        addLeg(projector, .leftHip, .leftKnee, .leftFoot, base.leftHip, base.leftKnee, base.leftFoot, lengthScale, half, &positions, &uvs, &indices)
+        addLeg(projector, .rightHip, .rightKnee, .rightFoot, base.rightHip, base.rightKnee, base.rightFoot, lengthScale, half, &positions, &uvs, &indices)
+      }
+    }
+
+    return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
+  }
+
+  private struct Quad {
+    var topLeft: CGPoint
+    var topRight: CGPoint
+    var bottomLeft: CGPoint
+    var bottomRight: CGPoint
+    var uvTopLeft: SIMD2<Float>
+    var uvTopRight: SIMD2<Float>
+    var uvBottomLeft: SIMD2<Float>
+    var uvBottomRight: SIMD2<Float>
+  }
+
+  /// 상의 윗단은 목 아래, 아랫단은 골반(원피스는 발 쪽)에만 둔다. 얼굴 위로 올리지 않는다.
+  private static func shirtQuad(
+    _ projector: Projector,
+    base: WearUVMap,
+    widthScale: Float,
+    lengthScale: Float,
+    toFeet: Bool
+  ) -> Quad? {
+    guard var left = projector.screen(.leftShoulder), var right = projector.screen(.rightShoulder) else { return nil }
+    guard
+      let rawLeftHip = projector.screen(.leftHip) ?? projector.screen(.hips),
+      let rawRightHip = projector.screen(.rightHip) ?? projector.screen(.hips)
+    else { return nil }
+
+    let shoulderY = (left.y + right.y) * 0.5
+    let hipY = (rawLeftHip.y + rawRightHip.y) * 0.5
+    let bodyH = max(hipY - shoulderY, 36)
+    if let neck = projector.screen(.neck) ?? projector.screen(.head) {
+      let collar = neck.y + bodyH * 0.10
+      left.y = max(left.y, collar)
+      right.y = max(right.y, collar)
+    }
+
+    let scale = CGFloat(min(1.35, max(0.85, widthScale)))
+    let midX = (left.x + right.x) * 0.5
+    left.x = midX + (left.x - midX) * scale
+    right.x = midX + (right.x - midX) * scale
+    var hipLeft = rawLeftHip
+    var hipRight = rawRightHip
+    let hipMid = (hipLeft.x + hipRight.x) * 0.5
+    hipLeft.x = hipMid + (hipLeft.x - hipMid) * scale
+    hipRight.x = hipMid + (hipRight.x - hipMid) * scale
+
+    let farLeft = toFeet ? (projector.screen(.leftFoot) ?? hipLeft) : hipLeft
+    let farRight = toFeet ? (projector.screen(.rightFoot) ?? hipRight) : hipRight
+    let fraction = CGFloat(min(1.15, max(0.62, lengthScale)))
+    var hemLeft = mix(left, farLeft, toFeet ? min(fraction, 1) : fraction)
+    var hemRight = mix(right, farRight, toFeet ? min(fraction, 1) : fraction)
+    if !toFeet, fraction > 1,
+       let kneeLeft = projector.screen(.leftKnee),
+       let kneeRight = projector.screen(.rightKnee) {
+      let extra = min(fraction - 1, 0.28)
+      hemLeft = mix(hipLeft, kneeLeft, extra)
+      hemRight = mix(hipRight, kneeRight, extra)
+    }
+    let lowestTop = (left.y + right.y) * 0.5 + bodyH * 0.40
+    hemLeft.y = max(hemLeft.y, lowestTop)
+    hemRight.y = max(hemRight.y, lowestTop)
+
+    let sample = min(1, Float(toFeet ? min(fraction, 1) : min(fraction, 1)))
+    let farUVLeft = toFeet ? base.leftFoot : base.leftHip
+    let farUVRight = toFeet ? base.rightFoot : base.rightHip
+    return Quad(
+      topLeft: left,
+      topRight: right,
+      bottomLeft: hemLeft,
+      bottomRight: hemRight,
+      uvTopLeft: base.leftShoulder,
+      uvTopRight: base.rightShoulder,
+      uvBottomLeft: mix2(base.leftShoulder, farUVLeft, sample),
+      uvBottomRight: mix2(base.rightShoulder, farUVRight, sample)
+    )
+  }
+
+  private static func addHead(
+    _ projector: Projector,
+    shirt: Quad,
+    base: WearUVMap,
+    _ positions: inout [SIMD3<Float>],
+    _ uvs: inout [SIMD2<Float>],
+    _ indices: inout [UInt32]
+  ) {
+    guard let head = projector.screen(.head) else { return }
+    let collar = (shirt.topLeft.y + shirt.topRight.y) * 0.5
+    if head.y > collar - 8 { return }
+    guard
+      let worldHead = projector.world(head),
+      let worldLeft = projector.world(shirt.topLeft),
+      let worldRight = projector.world(shirt.topRight)
+    else { return }
+    let baseIndex = UInt32(positions.count)
+    positions.append(contentsOf: [worldHead, worldLeft, worldRight])
+    uvs.append(contentsOf: [base.head, base.leftShoulder, base.rightShoulder])
+    indices.append(contentsOf: [baseIndex, baseIndex + 1, baseIndex + 2])
+  }
+
+  private static func addLeg(
+    _ projector: Projector,
+    _ hip: BodyJoint,
+    _ knee: BodyJoint,
+    _ foot: BodyJoint,
+    _ hipUV: SIMD2<Float>,
+    _ kneeUV: SIMD2<Float>,
+    _ footUV: SIMD2<Float>,
+    _ lengthScale: Float,
+    _ halfWidth: CGFloat,
+    _ positions: inout [SIMD3<Float>],
+    _ uvs: inout [SIMD2<Float>],
+    _ indices: inout [UInt32]
+  ) {
+    guard let hipPoint = projector.screen(hip), let footPoint = projector.screen(foot) else { return }
+    let fraction = CGFloat(min(1.1, max(0.62, lengthScale)))
+    let end = mix(hipPoint, footPoint, fraction)
+    let kneePoint = projector.screen(knee) ?? mix(hipPoint, end, 0.5)
+    let useKnee = kneePoint.y > hipPoint.y && kneePoint.y < end.y
+    let bend = useKnee ? kneePoint : mix(hipPoint, end, 0.5)
+    let endUV = mix2(hipUV, footUV, Float(min(fraction, 1)))
+    let bendUV = useKnee ? kneeUV : mix2(hipUV, endUV, 0.5)
+    addRibbon(
+      points: [hipPoint, bend, end],
+      uvs: [hipUV, bendUV, endUV],
+      halfWidth: halfWidth,
+      projector: projector,
+      positions: &positions,
+      uvs: &uvs,
+      indices: &indices
+    )
+  }
+
+  private static func addGrid(
+    _ quad: Quad,
+    _ projector: Projector,
+    _ positions: inout [SIMD3<Float>],
+    _ uvs: inout [SIMD2<Float>],
+    _ indices: inout [UInt32]
+  ) -> Bool {
+    let rows = 4
+    let cols = 4
+    var ids: [[UInt32]] = []
+    for row in 0...rows {
+      let v = CGFloat(row) / CGFloat(rows)
+      let left = mix(quad.topLeft, quad.bottomLeft, v)
+      let right = mix(quad.topRight, quad.bottomRight, v)
+      let uvLeft = mix2(quad.uvTopLeft, quad.uvBottomLeft, Float(v))
+      let uvRight = mix2(quad.uvTopRight, quad.uvBottomRight, Float(v))
+      var line: [UInt32] = []
+      for col in 0...cols {
+        let u = CGFloat(col) / CGFloat(cols)
+        guard let world = projector.world(mix(left, right, u)) else { return false }
+        line.append(UInt32(positions.count))
+        positions.append(world)
+        uvs.append(mix2(uvLeft, uvRight, Float(u)))
+      }
+      ids.append(line)
+    }
+    for row in 0..<rows {
+      for col in 0..<cols {
+        let a = ids[row][col]
+        let b = ids[row][col + 1]
+        let d = ids[row + 1][col]
+        let e = ids[row + 1][col + 1]
+        indices.append(contentsOf: [a, b, e, a, e, d])
+      }
+    }
+    return true
+  }
+
+  private static func addRibbon(
+    points: [CGPoint],
+    uvs source: [SIMD2<Float>],
+    halfWidth: CGFloat,
+    projector: Projector,
+    positions: inout [SIMD3<Float>],
+    uvs: inout [SIMD2<Float>],
+    indices: inout [UInt32]
+  ) {
+    guard points.count >= 2, points.count == source.count else { return }
+    var sideA: [UInt32] = []
+    var sideB: [UInt32] = []
+    for index in 0..<points.count {
+      let previous = points[max(0, index - 1)]
+      let next = points[min(points.count - 1, index + 1)]
+      var direction = CGPoint(x: next.x - previous.x, y: next.y - previous.y)
+      let length = hypot(direction.x, direction.y)
+      if length < 0.001 {
+        direction = CGPoint(x: 0, y: 1)
+      } else {
+        direction = CGPoint(x: direction.x / length, y: direction.y / length)
+      }
+      let normal = CGPoint(x: -direction.y, y: direction.x)
+      let left = CGPoint(x: points[index].x + normal.x * halfWidth, y: points[index].y + normal.y * halfWidth)
+      let right = CGPoint(x: points[index].x - normal.x * halfWidth, y: points[index].y - normal.y * halfWidth)
+      guard let worldLeft = projector.world(left), let worldRight = projector.world(right) else { return }
+      sideA.append(UInt32(positions.count))
+      positions.append(worldLeft)
+      uvs.append(source[index])
+      sideB.append(UInt32(positions.count))
+      positions.append(worldRight)
+      uvs.append(source[index])
+    }
+    guard sideA.count >= 2 else { return }
+    for index in 0..<(sideA.count - 1) {
+      let a = sideA[index]
+      let b = sideB[index]
+      let d = sideA[index + 1]
+      let e = sideB[index + 1]
+      indices.append(contentsOf: [a, b, e, a, e, d])
+    }
+  }
+
+  private static func chain(
+    _ projector: Projector,
+    _ upper: BodyJoint,
+    _ middle: BodyJoint,
+    _ lower: BodyJoint
+  ) -> [CGPoint] {
+    guard let a = projector.screen(upper), let c = projector.screen(lower) else { return [] }
+    let b = projector.screen(middle) ?? mix(a, c, 0.5)
+    return [a, b, c]
+  }
+
+  private static func shoulderSpan(_ projector: Projector) -> CGFloat? {
+    guard let left = projector.screen(.leftShoulder), let right = projector.screen(.rightShoulder) else { return nil }
+    return max(24, hypot(right.x - left.x, right.y - left.y))
+  }
+
+  private static func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+    CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+  }
+
+  private static func mix2(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ t: Float) -> SIMD2<Float> {
+    a + (b - a) * t
+  }
+
+  private static func entity(
+    positions: [SIMD3<Float>],
+    uvs: [SIMD2<Float>],
+    indices: [UInt32],
+    texture: TextureResource
+  ) -> ModelEntity? {
+    guard positions.count >= 3, indices.count >= 3 else { return nil }
+    var descriptor = MeshDescriptor(name: "worn-video")
+    descriptor.positions = MeshBuffers.Positions(positions)
+    descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+    descriptor.primitives = .triangles(doubleSided(indices))
+    guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
+    var material = UnlitMaterial()
+    material.color = .init(tint: .white, texture: .init(texture))
+    let model = ModelEntity(mesh: mesh, materials: [material])
+    model.name = "worn-video"
+    return model
+  }
+
+  private static func doubleSided(_ indices: [UInt32]) -> [UInt32] {
+    var both = indices
+    var index = 0
+    while index + 2 < indices.count {
+      both.append(indices[index])
+      both.append(indices[index + 2])
+      both.append(indices[index + 1])
+      index += 3
+    }
+    return both
+  }
+
+  private struct Projector {
+    let joints: JointSnapshot
+    let body: ARBodyAnchor
+    let frame: ARFrame
+    let viewport: CGSize
+    let plane: simd_float4x4
+
+    init(joints: JointSnapshot, body: ARBodyAnchor, frame: ARFrame, viewport: CGSize) {
+      self.joints = joints
+      self.body = body
+      self.frame = frame
+      self.viewport = viewport
+      let camera = frame.camera.transform
+      let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
+      var plane = matrix_identity_float4x4
+      plane.columns.0 = camera.columns.0
+      plane.columns.1 = camera.columns.1
+      plane.columns.2 = camera.columns.2
+      let origin = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z) + forward * 1.15
+      plane.columns.3 = SIMD4<Float>(origin.x, origin.y, origin.z, 1)
+      self.plane = plane
+    }
+
+    func screen(_ joint: BodyJoint) -> CGPoint? {
+      guard let local = joints.point(joint) else { return nil }
+      let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
+      let point = frame.camera.projectPoint(
+        SIMD3<Float>(world.x, world.y, world.z),
+        orientation: .portrait,
+        viewportSize: viewport
+      )
+      guard point.x.isFinite, point.y.isFinite else { return nil }
+      return point
+    }
+
+    func world(_ point: CGPoint) -> SIMD3<Float>? {
+      let hit = frame.camera.unprojectPoint(point, ontoPlane: plane, orientation: .portrait, viewportSize: viewport)
+      guard hit.x.isFinite, hit.y.isFinite, hit.z.isFinite else { return nil }
+      return hit
+    }
+  }
+}

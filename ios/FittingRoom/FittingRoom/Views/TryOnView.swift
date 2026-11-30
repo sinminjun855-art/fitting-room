@@ -89,7 +89,7 @@ struct TryOnView: View {
               .buttonStyle(.bordered)
           }
 
-          Text("ARKit은 움직임만 읽습니다. Decart Lucy VTON이 사람 영상과 옷 사진으로 입은 장면을 만들고, 그 장면의 옷 픽셀을 뼈 위에서 변형합니다. 사이즈는 천의 폭·기장만 바꿉니다.")
+          Text("Decart가 치수를 반영해 입은 영상을 만듭니다. 그 다음부터는 ARKit이 읽은 움직임만 그 영상에 반영합니다. 상의는 목 아래부터 골반까지, 하의는 골반부터 발까지이며 얼굴은 가리지 않습니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -148,7 +148,8 @@ struct TryOnView: View {
         serverBase: decartServer,
         personVideo: clip.video,
         garmentJPEG: garmentJPEG,
-        category: garment.category
+        category: garment.category,
+        fitNote: FitCalculator.decartFitNote(body: store.body, category: garment.category, size: size)
       )
       let result = FitCalculator.fit(body: store.body, category: garment.category, size: size)
       let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
@@ -159,7 +160,7 @@ struct TryOnView: View {
         widthScale: result.widthScale,
         lengthScale: length
       )
-      note = "입은 장면의 옷 픽셀을 뼈에 붙였습니다. 움직이면 그 픽셀이 따라가고, 사이즈는 폭·기장만 바꿉니다."
+      note = "입은 영상을 붙였습니다. 가만히 있으면 그 장면이 유지되고, 움직이면 그 움직임만 이어집니다."
     } catch {
       note = error.localizedDescription
     }
