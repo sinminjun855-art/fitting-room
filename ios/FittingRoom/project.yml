@@ -1,0 +1,31 @@
+name: FittingRoom
+options:
+  bundleIdPrefix: com.fittingroom
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1"
+    INFOPLIST_FILE: FittingRoom/Info.plist
+    PRODUCT_BUNDLE_IDENTIFIER: com.fittingroom.app
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  FittingRoom:
+    type: application
+    platform: iOS
+    sources:
+      - path: FittingRoom
+    settings:
+      base:
+        PRODUCT_NAME: FittingRoom
+        GENERATE_INFOPLIST_FILE: false
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks"
+    info:
+      path: FittingRoom/Info.plist
+      properties:
+        UILaunchScreen: {}
