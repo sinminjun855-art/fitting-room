@@ -64,51 +64,53 @@ struct WearUVMap {
 
 }
 
-/// 거울·바닥으로 튄 관절은 따라가지 않고, 마지막 정상 위치를 유지한다.
+/// 몸통에서 벗어난 관절은 그 프레임에서 버린다. 이전 위치를 붙잡아 두면 거울에 남는다.
 struct RigStabilizer {
   private var previous: [BodyJoint: SIMD3<Float>] = [:]
-  private var shoulderSamples: [Float] = []
-  private var lockedShoulder: Float?
 
   private static let maxFromHip: [BodyJoint: Float] = [
-    .hips: 0.15,
-    .spine7: 0.72,
-    .neck: 0.86,
-    .head: 0.98,
-    .leftShoulder: 0.62,
-    .rightShoulder: 0.62,
-    .leftElbow: 0.98,
-    .rightElbow: 0.98,
-    .leftHand: 1.22,
-    .rightHand: 1.22,
-    .leftHip: 0.32,
-    .rightHip: 0.32,
-    .leftKnee: 0.82,
-    .rightKnee: 0.82,
-    .leftFoot: 1.22,
-    .rightFoot: 1.22,
+    .hips: 0.2,
+    .spine7: 0.7,
+    .neck: 0.85,
+    .head: 0.95,
+    .leftShoulder: 0.75,
+    .rightShoulder: 0.75,
+    .leftElbow: 0.85,
+    .rightElbow: 0.85,
+    .leftHand: 1.05,
+    .rightHand: 1.05,
+    .leftHip: 0.28,
+    .rightHip: 0.28,
+    .leftKnee: 0.75,
+    .rightKnee: 0.75,
+    .leftFoot: 1.15,
+    .rightFoot: 1.15,
   ]
 
   mutating func reset() {
     previous = [:]
-    shoulderSamples = []
-    lockedShoulder = nil
   }
 
   mutating func stabilize(_ raw: JointSnapshot) -> JointSnapshot {
-    let hip = raw.point(.hips) ?? .zero
+    let hip = raw.point(.hips)
+      ?? raw.point(.leftHip).flatMap { left in raw.point(.rightHip).map { (left + $0) * 0.5 } }
+      ?? .zero
     var accepted = JointSnapshot()
     for (joint, position) in raw.positions {
       guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { continue }
-      let limit = Self.maxFromHip[joint] ?? 1.2
-      let nearBody = simd_length(position - hip) <= limit
-      let upright = verticallyPlausible(joint, position, hip: hip)
-      if nearBody && upright {
+      if verticallyPlausible(joint, position, hip: hip) {
         accepted.positions[joint] = position
       }
     }
-    let normalized = rescale(accepted)
-    return holdOutliers(normalized)
+    let pinned = pinToTorso(accepted)
+    var onBody = JointSnapshot()
+    for (joint, position) in pinned.positions {
+      let limit = Self.maxFromHip[joint] ?? 1.0
+      if simd_length(position - hip) <= limit {
+        onBody.positions[joint] = position
+      }
+    }
+    return holdOutliers(onBody)
   }
 
   private func verticallyPlausible(_ joint: BodyJoint, _ position: SIMD3<Float>, hip: SIMD3<Float>) -> Bool {
@@ -124,27 +126,70 @@ struct RigStabilizer {
     }
   }
 
-  private mutating func rescale(_ raw: JointSnapshot) -> JointSnapshot {
-    guard let left = raw.point(.leftShoulder), let right = raw.point(.rightShoulder) else { return raw }
-    let span = simd_length(right - left)
-    if span > 0.28 && span < 0.55 {
-      shoulderSamples.append(span)
-      if shoulderSamples.count > 24 { shoulderSamples.removeFirst() }
-      if lockedShoulder == nil, shoulderSamples.count >= 6 {
-        lockedShoulder = median(shoulderSamples)
+  /// 위·양옆 관절이 골반 폭보다 밖으로 나가면 몸통 쪽으로 당긴다. 다리는 그대로 둔다.
+  private func pinToTorso(_ raw: JointSnapshot) -> JointSnapshot {
+    guard
+      let leftHip = raw.point(.leftHip),
+      let rightHip = raw.point(.rightHip)
+    else { return raw }
+    var lateral = rightHip - leftHip
+    lateral.y = 0
+    let hipSpan = simd_length(lateral)
+    guard hipSpan > 0.08 else { return raw }
+    let axis = lateral / hipSpan
+    let center = (leftHip + rightHip) * 0.5
+    func lateralRange(_ joint: BodyJoint) -> (min: Float, max: Float)? {
+      switch joint {
+      case .head: return (0, min(0.12, hipSpan * 0.4))
+      case .neck, .spine7: return (0, min(0.1, hipSpan * 0.35))
+      case .leftShoulder, .rightShoulder: return (hipSpan * 0.35, min(0.28, hipSpan * 0.85))
+      case .leftElbow, .rightElbow: return (hipSpan * 0.2, min(0.36, hipSpan * 1.15))
+      case .leftHand, .rightHand: return (0, min(0.42, hipSpan * 1.3))
+      default: return nil
       }
     }
-    let reference = lockedShoulder ?? 0.38
-    let factor = min(1.8, max(0.45, reference / max(span, 0.05)))
-    guard abs(factor - 1) > 0.08 else { return raw }
-    var scaled = JointSnapshot()
-    for (joint, position) in raw.positions {
-      scaled.positions[joint] = position * factor
+    func side(_ joint: BodyJoint) -> Float {
+      switch joint {
+      case .leftShoulder, .leftElbow, .leftHand: return -1
+      case .rightShoulder, .rightElbow, .rightHand: return 1
+      default: return 0
+      }
     }
-    return scaled
+    var pinned = raw
+    for (joint, position) in raw.positions {
+      guard let range = lateralRange(joint) else { continue }
+      let offset = simd_dot(position - center, axis)
+      let sign = side(joint)
+      let clamped: Float
+      if sign == 0 {
+        clamped = min(range.max, max(-range.max, offset))
+      } else {
+        let magnitude = min(range.max, max(range.min, abs(offset)))
+        clamped = sign * magnitude
+      }
+      var next = position + axis * (clamped - offset)
+      switch joint {
+      case .head:
+        next.y = min(center.y + 0.82, max(center.y + 0.42, next.y))
+      case .neck:
+        next.y = min(center.y + 0.68, max(center.y + 0.32, next.y))
+      case .spine7:
+        next.y = min(center.y + 0.55, max(center.y + 0.18, next.y))
+      case .leftShoulder, .rightShoulder:
+        next.y = min(center.y + 0.55, max(center.y + 0.2, next.y))
+      case .leftElbow, .rightElbow:
+        next.y = min(center.y + 0.5, max(center.y + 0.02, next.y))
+      case .leftHand, .rightHand:
+        next.y = min(center.y + 0.55, max(center.y - 0.15, next.y))
+      default:
+        break
+      }
+      pinned.positions[joint] = next
+    }
+    return pinned
   }
 
-  /// 한 프레임에 12cm 넘게 움직이면 거울·바닥으로 튄 값이다. 이전 관절을 유지한다.
+  /// 한 프레임에 12cm 넘게 튀면 그 관절은 버린다.
   private mutating func holdOutliers(_ raw: JointSnapshot) -> JointSnapshot {
     var held = JointSnapshot()
     for (joint, position) in raw.positions {
@@ -159,10 +204,5 @@ struct RigStabilizer {
     }
     previous = held.positions
     return held
-  }
-
-  private func median(_ values: [Float]) -> Float {
-    let sorted = values.sorted()
-    return sorted[sorted.count / 2]
   }
 }

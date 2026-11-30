@@ -231,7 +231,7 @@ final class BodySessionController: NSObject, ObservableObject {
       trackedBodyID = bodyAnchor.identifier
       clearSkeleton()
     }
-    let stable = stabilizer.stabilize(joints)
+    let stable = clipToBody(stabilizer.stabilize(joints), body: bodyAnchor)
     latestJoints = stable
     bodyDetected = true
 
@@ -378,6 +378,42 @@ final class BodySessionController: NSObject, ObservableObject {
     arView.scene.addAnchor(anchor)
     videoAnchor = anchor
     return anchor
+  }
+
+  /// 골반이 화면 가운데 있을 때, 화면 가장자리나 골반에서 너무 먼 점은 그리지 않는다.
+  private func clipToBody(_ joints: JointSnapshot, body: ARBodyAnchor) -> JointSnapshot {
+    guard let frame = arView.session.currentFrame, arView.bounds.width > 2 else { return joints }
+    let viewport = arView.bounds.size
+    func project(_ local: SIMD3<Float>) -> CGPoint? {
+      let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
+      let point = frame.camera.projectPoint(
+        SIMD3<Float>(world.x, world.y, world.z),
+        orientation: .portrait,
+        viewportSize: viewport
+      )
+      guard point.x.isFinite, point.y.isFinite else { return nil }
+      return point
+    }
+    guard
+      let leftLocal = joints.point(.leftHip),
+      let rightLocal = joints.point(.rightHip),
+      let leftHip = project(leftLocal),
+      let rightHip = project(rightLocal)
+    else { return joints }
+    let midX = (leftHip.x + rightHip.x) * 0.5
+    guard midX > viewport.width * 0.15, midX < viewport.width * 0.85 else { return joints }
+    let hipW = max(viewport.width * 0.08, hypot(leftHip.x - rightHip.x, leftHip.y - rightHip.y))
+    var kept = JointSnapshot()
+    for (joint, local) in joints.positions {
+      guard let screen = project(local) else { continue }
+      let onEdge = screen.x < viewport.width * 0.05 || screen.x > viewport.width * 0.95
+        || screen.y < viewport.height * 0.04 || screen.y > viewport.height * 0.96
+      let besideBody = abs(screen.x - midX) > hipW * 2.1
+      if onEdge || besideBody { continue }
+      kept.positions[joint] = local
+    }
+    guard kept.point(.leftHip) != nil, kept.point(.rightHip) != nil else { return joints }
+    return kept
   }
 
   private func drawSkeleton(joints: JointSnapshot, parent: Entity) {
