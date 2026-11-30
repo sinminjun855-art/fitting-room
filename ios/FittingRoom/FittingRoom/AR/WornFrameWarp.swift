@@ -361,7 +361,9 @@ enum WornFrameWarp {
     }
 
     func world(_ point: CGPoint) -> SIMD3<Float>? {
-      let hit = frame.camera.unprojectPoint(point, ontoPlane: plane, orientation: .portrait, viewportSize: viewport)
+      guard let hit = frame.camera.unprojectPoint(point, ontoPlane: plane, orientation: .portrait, viewportSize: viewport) else {
+        return nil
+      }
       guard hit.x.isFinite, hit.y.isFinite, hit.z.isFinite else { return nil }
       return hit
     }
