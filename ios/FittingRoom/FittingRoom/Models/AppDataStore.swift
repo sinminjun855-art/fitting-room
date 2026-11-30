@@ -60,8 +60,8 @@ final class AppDataStore: ObservableObject {
     let dir = garmentsDir.appendingPathComponent(record.id, isDirectory: true)
     try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
     var saved = record
-    if let frontImage, let data = frontImage.jpegData(compressionQuality: 0.9) {
-      let name = "front.jpg"
+    if let frontImage, let data = frontImage.pngData() {
+      let name = "front.png"
       try data.write(to: dir.appendingPathComponent(name), options: .atomic)
       saved.frontFileName = name
     }

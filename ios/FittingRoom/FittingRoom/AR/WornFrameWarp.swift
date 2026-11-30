@@ -78,17 +78,10 @@ enum WornFrameWarp {
     for (joint, uv) in rest {
       let pixel = current[joint] ?? CGPoint(x: CGFloat(uv.x) * viewport.width, y: CGFloat(uv.y) * viewport.height)
       let screen = SIMD2(
-        Float(min(0.98, max(0.02, pixel.x / viewport.width))),
-        Float(min(0.98, max(0.02, pixel.y / viewport.height)))
+        Float(min(1.2, max(-0.2, pixel.x / viewport.width))),
+        Float(min(1.2, max(-0.2, pixel.y / viewport.height)))
       )
       controls.append((uv, screen))
-    }
-    let borders: [SIMD2<Float>] = [
-      SIMD2(0.02, 0.02), SIMD2(0.98, 0.02), SIMD2(0.02, 0.98), SIMD2(0.98, 0.98),
-      SIMD2(0.50, 0.02), SIMD2(0.50, 0.98), SIMD2(0.02, 0.50), SIMD2(0.98, 0.50),
-    ]
-    for uv in borders {
-      controls.append((uv, uv))
     }
     guard controls.count >= 4 else { return nil }
 
@@ -125,21 +118,32 @@ enum WornFrameWarp {
         indices.append(contentsOf: [a, b, e, a, e, d])
       }
     }
-    return entity(positions: positions, uvs: uvs, indices: indices, texture: texture)
+    return entity(positions: positions, uvs: uvs, indices: indices, texture: texture, transparent: true)
   }
 
+  /// 각 픽셀은 가장 가까운 사용자 점만 따라간다. 오른발은 오른발 점의 이동만 받는다.
   private static func warp(_ uv: SIMD2<Float>, controls: [(uv: SIMD2<Float>, screen: SIMD2<Float>)]) -> SIMD2<Float> {
-    var acc = SIMD2<Float>(repeating: 0)
-    var weight: Float = 0
+    var best = controls[0]
+    var second = controls[0]
+    var bestDistance = Float.greatestFiniteMagnitude
+    var secondDistance = Float.greatestFiniteMagnitude
     for control in controls {
       let distance = simd_distance(uv, control.uv)
-      let influence = 1 / (distance * distance + 0.0016)
-      acc += (control.screen - control.uv) * influence
-      weight += influence
+      if distance < bestDistance {
+        second = best
+        secondDistance = bestDistance
+        best = control
+        bestDistance = distance
+      } else if distance < secondDistance {
+        second = control
+        secondDistance = distance
+      }
     }
-    guard weight > 0 else { return uv }
-    let moved = uv + acc / weight
-    return SIMD2(min(0.99, max(0.01, moved.x)), min(0.99, max(0.01, moved.y)))
+    let nearest = best.screen - best.uv
+    let other = second.screen - second.uv
+    let share = secondDistance / max(bestDistance + secondDistance, 0.0001)
+    let delta = nearest * share + other * (1 - share)
+    return uv + delta
   }
 
   /// 화면보다 크게 깔아 카메라가 가장자리로 비치지 않게 한다. 좌표는 카메라 로컬이다.
@@ -397,7 +401,8 @@ enum WornFrameWarp {
     positions: [SIMD3<Float>],
     uvs: [SIMD2<Float>],
     indices: [UInt32],
-    texture: TextureResource
+    texture: TextureResource,
+    transparent: Bool = false
   ) -> ModelEntity? {
     guard positions.count >= 3, positions.count == uvs.count, indices.count >= 3 else { return nil }
     guard positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && abs($0.x) < 30 && abs($0.y) < 30 && abs($0.z) < 30 }) else {
@@ -410,6 +415,9 @@ enum WornFrameWarp {
     guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
     var material = UnlitMaterial()
     material.color = .init(tint: .white, texture: .init(texture))
+    if transparent {
+      material.blending = .transparent(opacity: .init(scale: 1))
+    }
     let model = ModelEntity(mesh: mesh, materials: [material])
     model.name = "worn-video"
     return model

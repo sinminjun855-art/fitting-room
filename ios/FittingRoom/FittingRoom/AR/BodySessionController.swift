@@ -36,6 +36,7 @@ final class BodySessionController: NSObject, ObservableObject {
   private var photoPoseNorm: [BodyJoint: CGPoint] = [:]
   private var photoArkitNorm: [BodyJoint: CGPoint] = [:]
   private var capturedPerson: UIImage?
+  private var trackingJoints: JointSnapshot?
   private var lockHipMid = CGPoint(x: 0.5, y: 0.52)
   private var lockHipSpan: CGFloat = 0.12
   private var frameBusy = false
@@ -121,7 +122,7 @@ final class BodySessionController: NSObject, ObservableObject {
       return false
     }
     let prepared = fromIkawn ? garmentComposite(rotateCounterClockwise(image)) : image
-    guard let cgImage = rasterized(prepared) else {
+    guard let cgImage = rasterized(prepared, opaque: !fromIkawn) else {
       garmentTexture = nil
       return false
     }
@@ -154,10 +155,11 @@ final class BodySessionController: NSObject, ObservableObject {
     guard canvas.width > 2, canvas.height > 2 else { return worn }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
-    format.opaque = true
+    format.opaque = false
     let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
     return renderer.image { ctx in
-      base.draw(in: CGRect(origin: .zero, size: canvas))
+      UIColor.clear.setFill()
+      UIRectFill(CGRect(origin: .zero, size: canvas))
       ctx.cgContext.saveGState()
       ctx.cgContext.addPath(garmentPath(in: canvas))
       ctx.cgContext.clip()
@@ -209,7 +211,7 @@ final class BodySessionController: NSObject, ObservableObject {
   }
 
   /// 받은 JPEG의 방향을 픽셀에 구워서 RealityKit이 그대로 붙이게 한다.
-  private func rasterized(_ image: UIImage) -> CGImage? {
+  private func rasterized(_ image: UIImage, opaque: Bool = true) -> CGImage? {
     let longest = max(image.size.width, image.size.height)
     let scale = min(1, 1280 / max(longest, 1))
     let size = CGSize(
@@ -218,11 +220,13 @@ final class BodySessionController: NSObject, ObservableObject {
     )
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
-    format.opaque = true
+    format.opaque = opaque
     let renderer = UIGraphicsImageRenderer(size: size, format: format)
     let rendered = renderer.image { _ in
-      UIColor.black.setFill()
-      UIRectFill(CGRect(origin: .zero, size: size))
+      if opaque {
+        UIColor.black.setFill()
+        UIRectFill(CGRect(origin: .zero, size: size))
+      }
       image.draw(in: CGRect(origin: .zero, size: size))
     }
     return rendered.cgImage
@@ -329,6 +333,7 @@ final class BodySessionController: NSObject, ObservableObject {
       trackedBodyID = bodyAnchor.identifier
       clearSkeleton()
     }
+    trackingJoints = joints
     let stable = clipToBody(stabilizer.stabilize(joints), body: bodyAnchor)
     latestJoints = stable
     bodyDetected = true
@@ -425,7 +430,7 @@ final class BodySessionController: NSObject, ObservableObject {
   private func arkitNorm(viewport: CGSize) -> [BodyJoint: CGPoint] {
     guard
       let frame = arView.session.currentFrame,
-      let joints = latestJoints,
+      let joints = trackingJoints ?? latestJoints,
       let bodyID = trackedBodyID,
       let body = frame.anchors.compactMap({ $0 as? ARBodyAnchor }).first(where: { $0.identifier == bodyID })
     else { return [:] }

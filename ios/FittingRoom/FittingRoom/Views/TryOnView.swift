@@ -16,7 +16,7 @@ struct TryOnView: View {
   var body: some View {
     ZStack {
       BodyARView(session: session).ignoresSafeArea()
-      if session.guideEditing || (session.guideLocked && !session.photoPlaying) {
+      if session.guideEditing || session.guideLocked {
         JointGuideOverlay(session: session)
       }
 
@@ -200,10 +200,23 @@ struct TryOnView: View {
       : (session.placeDetail ?? "점을 화면에 둔 뒤 다시 눌러 주세요.")
   }
 
+  private func opaqueJPEG(_ image: UIImage) -> Data? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+    let flat = renderer.image { ctx in
+      UIColor.white.setFill()
+      ctx.fill(CGRect(origin: .zero, size: image.size))
+      image.draw(in: CGRect(origin: .zero, size: image.size))
+    }
+    return flat.jpegData(compressionQuality: 0.85)
+  }
+
   private func wearWithIkawn() async {
     guard let garment = store.selectedGarment, let size = store.selectedSize else { return }
     guard let garmentImage = store.frontImage(for: garment),
-          let garmentJPEG = garmentImage.jpegData(compressionQuality: 0.85)
+          let garmentJPEG = opaqueJPEG(garmentImage)
     else {
       note = "옷 사진이 없습니다."
       return

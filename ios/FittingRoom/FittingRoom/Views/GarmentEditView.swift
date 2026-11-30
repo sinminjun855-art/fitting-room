@@ -1,5 +1,7 @@
 import PhotosUI
 import SwiftUI
+import UIKit
+import Vision
 
 struct GarmentEditView: View {
   @EnvironmentObject private var store: AppDataStore
@@ -36,7 +38,7 @@ struct GarmentEditView: View {
         }
       }
       Section {
-        Text("사이즈는 한국 호수 XS–XXL 프리셋으로 자동 채웁니다. 브랜드 세부 cm OCR은 쓰지 않습니다.")
+        Text("저장하면 옷이 아닌 배경은 지웁니다. 사이즈는 한국 호수 XS–XXL 프리셋으로 채웁니다.")
           .font(.footnote)
           .foregroundStyle(.secondary)
       }
@@ -87,12 +89,58 @@ struct GarmentEditView: View {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     )
+    let source = frontImage
+    Task {
+      let cut = await Task.detached(priority: .userInitiated) {
+        source.flatMap { GarmentCutout.keepSubject($0) }
+      }.value
+      await MainActor.run {
+        do {
+          try store.upsertGarment(record, frontImage: cut ?? source)
+          message = "옷만 남기고 저장했습니다."
+          dismiss()
+        } catch {
+          message = "저장에 실패했습니다."
+        }
+      }
+    }
+  }
+}
+
+enum GarmentCutout {
+  static func keepSubject(_ image: UIImage) -> UIImage {
+    guard let cgImage = image.cgImage else { return image }
+    guard #available(iOS 17.0, *) else { return image }
+    let request = VNGenerateForegroundInstanceMaskRequest()
+    let handler = VNImageRequestHandler(cgImage: cgImage, orientation: cgOrientation(image.imageOrientation), options: [:])
     do {
-      try store.upsertGarment(record, frontImage: frontImage)
-      message = "저장했습니다."
-      dismiss()
+      try handler.perform([request])
+      guard let result = request.results?.first else { return image }
+      let buffer = try result.generateMaskedImage(
+        ofInstances: result.allInstances,
+        from: handler,
+        croppedToInstancesExtent: false
+      )
+      let ciImage = CIImage(cvPixelBuffer: buffer)
+      let context = CIContext()
+      guard let masked = context.createCGImage(ciImage, from: ciImage.extent) else { return image }
+      return UIImage(cgImage: masked, scale: image.scale, orientation: .up)
     } catch {
-      message = "저장에 실패했습니다."
+      return image
+    }
+  }
+
+  private static func cgOrientation(_ orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
+    switch orientation {
+    case .up: return .up
+    case .down: return .down
+    case .left: return .left
+    case .right: return .right
+    case .upMirrored: return .upMirrored
+    case .downMirrored: return .downMirrored
+    case .leftMirrored: return .leftMirrored
+    case .rightMirrored: return .rightMirrored
+    @unknown default: return .up
     }
   }
 }
