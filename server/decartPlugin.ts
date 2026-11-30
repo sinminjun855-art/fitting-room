@@ -7,6 +7,16 @@ export function decartApi(apiKey: string | undefined): Plugin {
   return {
     name: "fitting-room-decart",
     configureServer(server) {
+      server.middlewares.use("/api/decart/status", (_req, res) => {
+        const configured = Boolean(apiKey?.trim())
+        send(res, 200, {
+          configured,
+          model: "lucy-vton-latest",
+          message: configured
+            ? "Decart 키가 서버에 있습니다."
+            : "DECART_API_KEY가 없습니다. PC의 .env에 키를 넣고 npm run dev를 다시 시작하세요.",
+        })
+      })
       server.middlewares.use("/api/decart/token", (req, res) => {
         void handleToken(req, res, apiKey?.trim() ?? "")
       })
@@ -96,13 +106,14 @@ async function handleWear(req: IncomingMessage, res: ServerResponse, apiKey: str
 }
 
 function wearPrompt(category: string, fitNote?: string) {
-  const base = category === "bottom"
-    ? "Substitute the current bottoms with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
+  const region = category === "bottom"
+    ? "Substitute only the current bottoms with this garment from the reference image."
     : category === "dress"
-      ? "Substitute the current outfit with this dress from the reference image. Keep the person's pose, body shape, and face unchanged."
+      ? "Substitute only the current outfit with this dress from the reference image."
       : category === "outer"
-        ? "Substitute the current top with this outerwear from the reference image. Keep the person's pose, body shape, and face unchanged."
-        : "Substitute the current top with this garment from the reference image. Keep the person's pose, body shape, and face unchanged."
+        ? "Substitute only the current outer layer with this garment from the reference image."
+        : "Substitute only the current top with this garment from the reference image."
+  const base = `${region} Change only that clothing region. Keep the face, hair, hands, bare skin, pose, and body shape unchanged.`
   const note = (fitNote ?? "").replace(/[^A-Za-z0-9.,\s-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 600)
   return note ? `${base} ${note}` : base
 }

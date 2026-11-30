@@ -23,6 +23,7 @@ final class BodySessionController: NSObject, ObservableObject {
   private var frameTimes: [CFTimeInterval] = []
   private var skeletonDots: [ModelEntity] = []
   private var trackedBodyID: UUID?
+  private var lastTrackedAt: CFTimeInterval = 0
   private var wearMap: WearUVMap?
   private var stabilizer = RigStabilizer()
 
@@ -229,28 +230,57 @@ final class BodySessionController: NSObject, ObservableObject {
       clearSkeleton()
     }
 
-    garmentEntity?.removeFromParent()
-    garmentEntity = nil
     guard
       let texture = garmentTexture,
       let map = wearMap,
       let frame = arView.session.currentFrame,
-      arView.bounds.width > 2
+      arView.bounds.width > 2,
+      let mesh = WornFrameWarp.make(
+        joints: stable,
+        bodyAnchor: bodyAnchor,
+        frame: frame,
+        viewport: arView.bounds.size,
+        base: map,
+        texture: texture,
+        category: category,
+        widthScale: widthScale,
+        lengthScale: lengthScale
+      )
     else { return }
-    guard let mesh = WornFrameWarp.make(
-      joints: stable,
-      bodyAnchor: bodyAnchor,
-      frame: frame,
-      viewport: arView.bounds.size,
-      base: map,
-      texture: texture,
-      category: category,
-      widthScale: widthScale,
-      lengthScale: lengthScale
-    ) else { return }
+    garmentEntity?.removeFromParent()
     let anchor = ensureVideoAnchor()
     anchor.addChild(mesh)
     garmentEntity = mesh
+  }
+
+  /// 거울 속 사람은 다른 바디로 잡힌다. 지금 따라가던 몸만 유지한다.
+  func chooseBody(_ bodies: [ARBodyAnchor], camera: simd_float4x4?) -> ARBodyAnchor? {
+    if let id = trackedBodyID, let current = bodies.first(where: { $0.identifier == id }) {
+      lastTrackedAt = CACurrentMediaTime()
+      return current
+    }
+    if trackedBodyID != nil, CACurrentMediaTime() - lastTrackedAt < 0.5 {
+      return nil
+    }
+    let best = bodies.min { score($0, camera: camera) < score($1, camera: camera) }
+    guard let best, score(best, camera: camera) < 8 else { return nil }
+    return best
+  }
+
+  private func score(_ body: ARBodyAnchor, camera: simd_float4x4?) -> Float {
+    guard let camera else { return 1 }
+    let cam = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
+    let forward = simd_normalize(-SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z))
+    let hip = SIMD3<Float>(body.transform.columns.3.x, body.transform.columns.3.y, body.transform.columns.3.z)
+    let to = hip - cam
+    let distance = simd_length(to)
+    if distance < 0.4 || distance > 5.5 { return 99 }
+    if simd_dot(simd_normalize(to), forward) < 0.35 { return 90 }
+    return distance
+  }
+
+  func capturePlacementFrame() -> (image: UIImage, map: WearUVMap)? {
+    snapshotCanvas()
   }
 
   private func ensureBodyAnchor(_ bodyAnchor: ARBodyAnchor) {
@@ -304,10 +334,10 @@ extension BodySessionController: ARSessionDelegate {
   nonisolated func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
     Task { @MainActor in
       self.tickFPS()
-      for anchor in anchors {
-        guard let body = anchor as? ARBodyAnchor else { continue }
-        self.updateGarment(bodyAnchor: body)
-      }
+      let bodies = anchors.compactMap { $0 as? ARBodyAnchor }
+      let camera = session.currentFrame?.camera.transform
+      guard let body = self.chooseBody(bodies, camera: camera) else { return }
+      self.updateGarment(bodyAnchor: body)
     }
   }
 
@@ -318,8 +348,11 @@ extension BodySessionController: ARSessionDelegate {
         self.bodyDetected = false
         self.latestJoints = nil
         self.trackedBodyID = nil
+        self.lastTrackedAt = 0
         self.bodyAnchorEntity = nil
+        self.videoAnchor = nil
         self.garmentEntity = nil
+        self.stabilizer.reset()
         self.arView.scene.anchors.removeAll()
       }
     }

@@ -16,6 +16,30 @@ enum DecartWearClient {
     return URLSession(configuration: config, delegate: TrustingDelegate(), delegateQueue: nil)
   }()
 
+  static func keyStatus(serverBase: String) async -> String {
+    let base = serverBase.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard let url = URL(string: base + "/api/decart/status") else {
+      return "서버 주소가 올바르지 않습니다."
+    }
+    var request = URLRequest(url: url)
+    request.httpMethod = "GET"
+    request.timeoutInterval = 8
+    do {
+      let (data, response) = try await session.data(for: request)
+      guard let http = response as? HTTPURLResponse, http.statusCode < 400,
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      else {
+        return "Decart 서버에 연결하지 못했습니다. PC에서 npm run dev가 켜져 있는지 확인하세요."
+      }
+      if object["configured"] as? Bool == true {
+        return "Decart 키가 연결되어 있습니다. 입히기를 실행할 수 있습니다."
+      }
+      return object["message"] as? String ?? "DECART_API_KEY가 없습니다."
+    } catch {
+      return "Decart 서버에 연결하지 못했습니다. PC와 폰이 같은 Wi-Fi인지, npm run dev가 켜져 있는지 확인하세요."
+    }
+  }
+
   /// 서버는 Lucy VTON에 사람 영상(data)과 옷 사진(reference_image)을 보내고, 입은 영상에서 한 프레임을 돌려준다.
   static func wear(
     serverBase: String,

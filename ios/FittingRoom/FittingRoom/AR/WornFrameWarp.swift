@@ -30,8 +30,7 @@ enum WornFrameWarp {
       guard let shirt = shirtQuad(projector, base: base, widthScale: widthScale, lengthScale: lengthScale, toFeet: category == .dress) else {
         return nil
       }
-      addHead(projector, shirt: shirt, base: base, &positions, &uvs, &indices)
-      if !addGrid(shirt, projector, &positions, &uvs, &indices) { return nil }
+      guard addGrid(shirt, projector, &positions, &uvs, &indices) else { return nil }
       addRibbon(
         points: chain(projector, .leftShoulder, .leftElbow, .leftHand),
         uvs: [base.leftShoulder, base.leftElbow, base.leftHand],
@@ -132,28 +131,6 @@ enum WornFrameWarp {
       uvBottomLeft: mix2(base.leftShoulder, farUVLeft, sample),
       uvBottomRight: mix2(base.rightShoulder, farUVRight, sample)
     )
-  }
-
-  private static func addHead(
-    _ projector: Projector,
-    shirt: Quad,
-    base: WearUVMap,
-    _ positions: inout [SIMD3<Float>],
-    _ uvs: inout [SIMD2<Float>],
-    _ indices: inout [UInt32]
-  ) {
-    guard let head = projector.screen(.head) else { return }
-    let collar = (shirt.topLeft.y + shirt.topRight.y) * 0.5
-    if head.y > collar - 8 { return }
-    guard
-      let worldHead = projector.world(head),
-      let worldLeft = projector.world(shirt.topLeft),
-      let worldRight = projector.world(shirt.topRight)
-    else { return }
-    let baseIndex = UInt32(positions.count)
-    positions.append(contentsOf: [worldHead, worldLeft, worldRight])
-    uvs.append(contentsOf: [base.head, base.leftShoulder, base.rightShoulder])
-    indices.append(contentsOf: [baseIndex, baseIndex + 1, baseIndex + 2])
   }
 
   private static func addLeg(
@@ -357,6 +334,10 @@ enum WornFrameWarp {
         viewportSize: viewport
       )
       guard point.x.isFinite, point.y.isFinite else { return nil }
+      let margin = max(viewport.width, viewport.height) * 0.45
+      if point.x < -margin || point.y < -margin || point.x > viewport.width + margin || point.y > viewport.height + margin {
+        return nil
+      }
       return point
     }
 

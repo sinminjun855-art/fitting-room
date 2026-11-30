@@ -85,11 +85,13 @@ struct TryOnView: View {
             Button(wearing ? "입히는 중…" : "Decart로 입히기") { Task { await wearWithDecart() } }
               .buttonStyle(.borderedProminent)
               .disabled(wearing)
+            Button("옷 위치 확인") { confirmPlacement() }
+              .buttonStyle(.bordered)
             Button("치수만 다시 적용") { applySelection(replaceImage: false) }
               .buttonStyle(.bordered)
           }
 
-          Text("Decart가 치수를 반영해 입은 영상을 만듭니다. 그 다음부터는 ARKit이 읽은 움직임만 그 영상에 반영합니다. 상의는 목 아래부터 골반까지, 하의는 골반부터 발까지이며 얼굴은 가리지 않습니다.")
+          Text("얼굴·손·맨살은 실시간 카메라입니다. Decart 영상은 옷이 덮는 구간만 유지하고, 관절이 거울이나 바닥으로 튀면 그 프레임은 버립니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -106,7 +108,11 @@ struct TryOnView: View {
     .navigationBarTitleDisplayMode(.inline)
     .onAppear {
       session.start()
-      applySelection(replaceImage: true)
+      applySelection(replaceImage: false)
+      Task {
+        let status = await DecartWearClient.keyStatus(serverBase: decartServer)
+        if note == nil { note = status }
+      }
     }
     .onDisappear { session.stop() }
   }
@@ -125,6 +131,27 @@ struct TryOnView: View {
     } else {
       session.updateFit(category: garment.category, widthScale: result.widthScale, lengthScale: length)
     }
+  }
+
+  private func confirmPlacement() {
+    guard let garment = store.selectedGarment, let size = store.selectedSize else {
+      note = "옷과 사이즈를 먼저 고르세요."
+      return
+    }
+    guard let shot = session.capturePlacementFrame() else {
+      note = "전신이 보이게 선 뒤 다시 눌러 주세요."
+      return
+    }
+    let result = FitCalculator.fit(body: store.body, category: garment.category, size: size)
+    let length = FitCalculator.lengthWearScale(body: store.body, category: garment.category, size: size)
+    session.applyWornFrame(
+      image: shot.image,
+      map: shot.map,
+      category: garment.category,
+      widthScale: result.widthScale,
+      lengthScale: length
+    )
+    note = "옷이 덮는 구간만 방금 장면으로 고정했습니다. 얼굴과 나머지 몸은 카메라 그대로입니다. API 키 없이 위치를 확인하는 단계입니다."
   }
 
   private func wearWithDecart() async {

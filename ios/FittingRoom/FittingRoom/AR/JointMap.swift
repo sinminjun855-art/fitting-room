@@ -63,11 +63,30 @@ struct WearUVMap {
   var head: SIMD2<Float>
 }
 
-/// 한 프레임만 관절이 튀면 옷이 얼굴·바닥까지 커진다. 어깨너비를 사람 범위에 고정한다.
+/// 거울·바닥으로 튄 관절은 따라가지 않고, 마지막 정상 위치를 유지한다.
 struct RigStabilizer {
   private var previous: [BodyJoint: SIMD3<Float>] = [:]
   private var shoulderSamples: [Float] = []
   private var lockedShoulder: Float?
+
+  private static let maxFromHip: [BodyJoint: Float] = [
+    .hips: 0.15,
+    .spine7: 0.72,
+    .neck: 0.86,
+    .head: 0.98,
+    .leftShoulder: 0.62,
+    .rightShoulder: 0.62,
+    .leftElbow: 0.98,
+    .rightElbow: 0.98,
+    .leftHand: 1.22,
+    .rightHand: 1.22,
+    .leftHip: 0.32,
+    .rightHip: 0.32,
+    .leftKnee: 0.82,
+    .rightKnee: 0.82,
+    .leftFoot: 1.22,
+    .rightFoot: 1.22,
+  ]
 
   mutating func reset() {
     previous = [:]
@@ -76,8 +95,39 @@ struct RigStabilizer {
   }
 
   mutating func stabilize(_ raw: JointSnapshot) -> JointSnapshot {
-    guard let ls = raw.point(.leftShoulder), let rs = raw.point(.rightShoulder) else { return raw }
-    let span = simd_length(rs - ls)
+    let hip = raw.point(.hips) ?? .zero
+    var accepted = JointSnapshot()
+    for (joint, position) in raw.positions {
+      guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { continue }
+      let limit = Self.maxFromHip[joint] ?? 1.2
+      let nearBody = simd_length(position - hip) <= limit
+      let upright = verticallyPlausible(joint, position, hip: hip)
+      if nearBody && upright {
+        accepted.positions[joint] = position
+      } else if let kept = previous[joint] {
+        accepted.positions[joint] = kept
+      }
+    }
+    let normalized = rescale(accepted)
+    return holdOutliers(normalized)
+  }
+
+  private func verticallyPlausible(_ joint: BodyJoint, _ position: SIMD3<Float>, hip: SIMD3<Float>) -> Bool {
+    switch joint {
+    case .leftFoot, .rightFoot, .leftKnee, .rightKnee:
+      return position.y < hip.y + 0.05
+    case .head, .neck, .spine7:
+      return position.y > hip.y + 0.12
+    case .leftShoulder, .rightShoulder:
+      return position.y > hip.y + 0.05
+    default:
+      return true
+    }
+  }
+
+  private mutating func rescale(_ raw: JointSnapshot) -> JointSnapshot {
+    guard let left = raw.point(.leftShoulder), let right = raw.point(.rightShoulder) else { return raw }
+    let span = simd_length(right - left)
     if span > 0.28 && span < 0.55 {
       shoulderSamples.append(span)
       if shoulderSamples.count > 24 { shoulderSamples.removeFirst() }
@@ -86,56 +136,34 @@ struct RigStabilizer {
       }
     }
     let reference = lockedShoulder ?? 0.38
-    let factor = min(2.2, max(0.35, reference / max(span, 0.05)))
-    var normalized = JointSnapshot()
-    if abs(factor - 1) > 0.06 {
-      for (joint, position) in raw.positions {
-        normalized.positions[joint] = position * factor
-      }
-    } else {
-      normalized = raw
+    let factor = min(1.8, max(0.45, reference / max(span, 0.05)))
+    guard abs(factor - 1) > 0.08 else { return raw }
+    var scaled = JointSnapshot()
+    for (joint, position) in raw.positions {
+      scaled.positions[joint] = position * factor
     }
-    normalized = limitTorso(normalized, shoulder: reference)
-    return smooth(normalized)
+    return scaled
   }
 
-  private mutating func smooth(_ raw: JointSnapshot) -> JointSnapshot {
+  /// 한 프레임에 12cm 넘게 움직이면 거울·바닥으로 튄 값이다. 이전 관절을 유지한다.
+  private mutating func holdOutliers(_ raw: JointSnapshot) -> JointSnapshot {
     var held = JointSnapshot()
     for (joint, position) in raw.positions {
       guard let prev = previous[joint] else {
         held.positions[joint] = position
         continue
       }
-      let delta = position - prev
-      let dist = simd_length(delta)
-      if dist > 0.08 {
-        held.positions[joint] = prev + delta * (0.08 / dist)
+      if simd_length(position - prev) > 0.12 {
+        held.positions[joint] = prev
       } else {
-        held.positions[joint] = prev + delta * 0.45
+        held.positions[joint] = prev + (position - prev) * 0.5
       }
+    }
+    for (joint, position) in previous where held.positions[joint] == nil {
+      held.positions[joint] = position
     }
     previous = held.positions
     return held
-  }
-
-  /// 어깨는 정상인데 골반만 멀어지면 상의가 바닥까지 늘어난다.
-  private func limitTorso(_ joints: JointSnapshot, shoulder: Float) -> JointSnapshot {
-    guard
-      let ls = joints.point(.leftShoulder),
-      let rs = joints.point(.rightShoulder)
-    else { return joints }
-    let shoulderMid = (ls + rs) * 0.5
-    let maxLen = shoulder * 2.15
-    var copy = joints
-    for joint in [BodyJoint.leftHip, .rightHip, .hips] {
-      guard let hip = copy.point(joint) else { continue }
-      let delta = hip - shoulderMid
-      let len = simd_length(delta)
-      if len > maxLen, len > 0.001 {
-        copy.positions[joint] = shoulderMid + delta * (maxLen / len)
-      }
-    }
-    return copy
   }
 
   private func median(_ values: [Float]) -> Float {
