@@ -21,10 +21,21 @@ final class AppDataStore: ObservableObject {
   private var garmentsDir: URL { rootURL.appendingPathComponent("garments", isDirectory: true) }
 
   private init() {
-    try? fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
-    try? fileManager.createDirectory(at: garmentsDir, withIntermediateDirectories: true)
-    body = Self.load(BodyProfile.self, from: rootURL.appendingPathComponent("body.json")) ?? .empty()
-    garments = Self.load([GarmentRecord].self, from: rootURL.appendingPathComponent("garments.json")) ?? []
+    body = .empty()
+    garments = []
+    selectedGarmentId = nil
+    selectedSizeId = nil
+    let root = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("FittingRoomData", isDirectory: true)
+    let gDir = root.appendingPathComponent("garments", isDirectory: true)
+    try? fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+    try? fileManager.createDirectory(at: gDir, withIntermediateDirectories: true)
+    if let loaded = Self.load(BodyProfile.self, from: root.appendingPathComponent("body.json")) {
+      body = loaded
+    }
+    if let loaded = Self.load([GarmentRecord].self, from: root.appendingPathComponent("garments.json")) {
+      garments = loaded
+    }
     selectedGarmentId = garments.first?.id
     selectedSizeId = garments.first?.sizes.first?.id
   }
