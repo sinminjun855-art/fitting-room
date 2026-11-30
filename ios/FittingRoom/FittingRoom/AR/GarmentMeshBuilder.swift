@@ -4,17 +4,41 @@ import UIKit
 
 /// 어깨·엉덩이·팔 관절로 상의 메시를 매 프레임 다시 만든다. Canvas 2D 워프 대신 GPU 메시.
 enum GarmentMeshBuilder {
+  static func make(
+    joints: JointSnapshot,
+    texture: TextureResource?,
+    category: GarmentCategory,
+    widthScale: Float,
+    tint: UIColor = UIColor(red: 0.82, green: 0.78, blue: 0.72, alpha: 0.92)
+  ) -> ModelEntity? {
+    if category == .bottom {
+      return makeLegs(joints: joints, texture: texture, widthScale: widthScale, tint: tint)
+    }
+    return makeTorsoAndArms(joints: joints, texture: texture, widthScale: widthScale, tint: tint)
+  }
+
   static func makeTorsoAndArms(
     joints: JointSnapshot,
     texture: TextureResource?,
+    widthScale: Float = 1,
     tint: UIColor = UIColor(red: 0.82, green: 0.78, blue: 0.72, alpha: 0.92)
   ) -> ModelEntity? {
     guard
-      let ls = joints.point(.leftShoulder),
-      let rs = joints.point(.rightShoulder),
-      let lh = joints.point(.leftHip) ?? joints.point(.hips),
-      let rh = joints.point(.rightHip) ?? joints.point(.hips)
+      var ls = joints.point(.leftShoulder),
+      var rs = joints.point(.rightShoulder),
+      var lh = joints.point(.leftHip) ?? joints.point(.hips),
+      var rh = joints.point(.rightHip) ?? joints.point(.hips)
     else { return nil }
+
+    // 사이즈 너비 배율: 몸통 중심 기준 좌우로 벌리거나 좁힌다.
+    let center = (ls + rs + lh + rh) / 4
+    func scaleX(_ p: SIMD3<Float>) -> SIMD3<Float> {
+      SIMD3(center.x + (p.x - center.x) * widthScale, p.y, p.z)
+    }
+    ls = scaleX(ls)
+    rs = scaleX(rs)
+    lh = scaleX(lh)
+    rh = scaleX(rh)
 
     var positions: [SIMD3<Float>] = []
     var uvs: [SIMD2<Float>] = []
@@ -80,6 +104,72 @@ enum GarmentMeshBuilder {
     let entity = ModelEntity(mesh: mesh, materials: [material])
     entity.name = "garment"
     return entity
+  }
+
+  static func makeLegs(
+    joints: JointSnapshot,
+    texture: TextureResource?,
+    widthScale: Float,
+    tint: UIColor
+  ) -> ModelEntity? {
+    guard
+      let lh = joints.point(.leftHip) ?? joints.point(.hips),
+      let rh = joints.point(.rightHip) ?? joints.point(.hips)
+    else { return nil }
+
+    var positions: [SIMD3<Float>] = []
+    var uvs: [SIMD2<Float>] = []
+    var indices: [UInt32] = []
+
+    func addBand(hip: SIMD3<Float>, knee: SIMD3<Float>?, ankle: SIMD3<Float>?, left: Bool) {
+      let mid = knee ?? mix(hip, ankle ?? hip, t: 0.5)
+      let tip = ankle ?? mix(hip, mid, t: 1.4)
+      let chain = [hip, mid, tip]
+      let half: Float = 0.06 * widthScale
+      for r in 0..<6 {
+        let t0 = Float(r) / 6
+        let t1 = Float(r + 1) / 6
+        let p0 = mix(chain[0], chain[min(2, Int(t0 * 2) + 1)], t: t0)
+        // simplify: lerp along chain via pointAlong helper
+        let a0 = pointAlong(chain, t0)
+        let a1 = pointAlong(chain, t1)
+        let side = left ? SIMD3<Float>(-1, 0, 0) : SIMD3<Float>(1, 0, 0)
+        let base = UInt32(positions.count)
+        let b0 = a0 + side * half
+        let b1 = a0 - side * half * 0.35
+        let b2 = a1 - side * half * 0.35
+        let b3 = a1 + side * half
+        positions.append(contentsOf: [b1, b0, b3, b2])
+        let u: Float = left ? 0.2 : 0.6
+        uvs.append(contentsOf: [
+          SIMD2<Float>(u, t0), SIMD2<Float>(u + 0.15, t0),
+          SIMD2<Float>(u + 0.15, t1), SIMD2<Float>(u, t1),
+        ])
+        indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
+        _ = p0
+      }
+    }
+
+    let lk = joints.point(.leftKnee)
+    let rk = joints.point(.rightKnee)
+    let lf = joints.point(.leftFoot)
+    let rf = joints.point(.rightFoot)
+    addBand(hip: lh, knee: lk, ankle: lf, left: true)
+    addBand(hip: rh, knee: rk, ankle: rf, left: false)
+
+    guard !positions.isEmpty else { return nil }
+    var descriptor = MeshDescriptor(name: "garment-legs")
+    descriptor.positions = MeshBuffers.Positions(positions)
+    descriptor.primitives = .triangles(indices)
+    descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+    guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
+    var material = UnlitMaterial()
+    if let texture {
+      material.color = .init(texture: .init(texture))
+    } else {
+      material.color = .init(tint: tint)
+    }
+    return ModelEntity(mesh: mesh, materials: [material])
   }
 
   private static func appendArm(

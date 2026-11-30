@@ -11,10 +11,13 @@ final class BodySessionController: NSObject, ObservableObject {
   @Published var fps: Double = 0
   @Published var unsupported = false
   @Published var showSkeleton = false
+  @Published private(set) var latestJoints: JointSnapshot?
 
   private var bodyAnchorEntity: AnchorEntity?
   private var garmentEntity: ModelEntity?
-  private var bootstrapTexture: TextureResource?
+  private var garmentTexture: TextureResource?
+  private var widthScale: Float = 1
+  private var category: GarmentCategory = .top
   private var frameTimes: [CFTimeInterval] = []
   private var skeletonDots: [ModelEntity] = []
   private var trackedBodyID: UUID?
@@ -39,20 +42,32 @@ final class BodySessionController: NSObject, ObservableObject {
     arView.session.pause()
   }
 
-  /// 웹 ‘움직임 테스트’와 동일: 현재 프레임을 텍스처로 고정한 뒤 바디 메시에 붙인다.
+  func applyGarment(image: UIImage?, category: GarmentCategory, widthScale: Float) {
+    self.category = category
+    self.widthScale = max(0.82, min(1.45, widthScale))
+    if let image, let cgImage = image.cgImage {
+      garmentTexture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color))
+    } else {
+      garmentTexture = nil
+    }
+  }
+
+  /// 움직임 테스트: 현재 카메라 프레임을 텍스처로 쓴다.
   func captureBootstrapTexture() {
     guard let frame = arView.session.currentFrame else { return }
     let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
     let context = CIContext()
     guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return }
-    bootstrapTexture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color))
+    garmentTexture = try? TextureResource.generate(from: cgImage, options: .init(semantic: .color))
   }
 
   private func updateGarment(bodyAnchor: ARBodyAnchor) {
     guard let joints = JointSnapshot.from(bodyAnchor: bodyAnchor) else {
       bodyDetected = false
+      latestJoints = nil
       return
     }
+    latestJoints = joints
     bodyDetected = true
 
     if trackedBodyID != bodyAnchor.identifier {
@@ -67,9 +82,12 @@ final class BodySessionController: NSObject, ObservableObject {
     }
 
     guard let parent = bodyAnchorEntity else { return }
-    guard let meshEntity = GarmentMeshBuilder.makeTorsoAndArms(joints: joints, texture: bootstrapTexture) else {
-      return
-    }
+    guard let meshEntity = GarmentMeshBuilder.make(
+      joints: joints,
+      texture: garmentTexture,
+      category: category,
+      widthScale: widthScale
+    ) else { return }
 
     garmentEntity?.removeFromParent()
     parent.addChild(meshEntity)
@@ -126,6 +144,7 @@ extension BodySessionController: ARSessionDelegate {
       let removed = anchors.contains { $0.identifier == self.trackedBodyID }
       if removed {
         self.bodyDetected = false
+        self.latestJoints = nil
         self.trackedBodyID = nil
         self.bodyAnchorEntity = nil
         self.garmentEntity = nil

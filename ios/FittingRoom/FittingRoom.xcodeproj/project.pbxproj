@@ -14,6 +14,17 @@
 		A10000000000000000000005 /* GarmentMeshBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* GarmentMeshBuilder.swift */; };
 		A10000000000000000000006 /* JointMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* JointMap.swift */; };
 		A10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
+		A10000000000000000000010 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* Models.swift */; };
+		A10000000000000000000011 /* FitCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* FitCalculator.swift */; };
+		A10000000000000000000012 /* KoreanSizePresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* KoreanSizePresets.swift */; };
+		A10000000000000000000013 /* BodyMeasurement.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* BodyMeasurement.swift */; };
+		A10000000000000000000014 /* AppDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* AppDataStore.swift */; };
+		A10000000000000000000015 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* HomeView.swift */; };
+		A10000000000000000000016 /* BodyProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* BodyProfileView.swift */; };
+		A10000000000000000000017 /* MeasureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* MeasureView.swift */; };
+		A10000000000000000000018 /* GarmentListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* GarmentListView.swift */; };
+		A10000000000000000000019 /* GarmentEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* GarmentEditView.swift */; };
+		A10000000000000000000020 /* TryOnView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* TryOnView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -25,6 +36,17 @@
 		A20000000000000000000006 /* JointMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JointMap.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000000000000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000000000000000000010 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* FitCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FitCalculator.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* KoreanSizePresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoreanSizePresets.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* BodyMeasurement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyMeasurement.swift; sourceTree = "<group>"; };
+		A20000000000000000000014 /* AppDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDataStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		A20000000000000000000016 /* BodyProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyProfileView.swift; sourceTree = "<group>"; };
+		A20000000000000000000017 /* MeasureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeasureView.swift; sourceTree = "<group>"; };
+		A20000000000000000000018 /* GarmentListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarmentListView.swift; sourceTree = "<group>"; };
+		A20000000000000000000019 /* GarmentEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarmentEditView.swift; sourceTree = "<group>"; };
+		A20000000000000000000020 /* TryOnView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TryOnView.swift; sourceTree = "<group>"; };
 		A30000000000000000000001 /* FittingRoom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FittingRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -52,6 +74,8 @@
 			children = (
 				A50000000000000000000003 /* App */,
 				A50000000000000000000004 /* AR */,
+				A50000000000000000000006 /* Models */,
+				A50000000000000000000007 /* Views */,
 				A20000000000000000000007 /* Assets.xcassets */,
 				A20000000000000000000008 /* Info.plist */,
 			);
@@ -76,6 +100,31 @@
 				A20000000000000000000006 /* JointMap.swift */,
 			);
 			path = AR;
+			sourceTree = "<group>";
+		};
+		A50000000000000000000006 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000010 /* Models.swift */,
+				A20000000000000000000011 /* FitCalculator.swift */,
+				A20000000000000000000012 /* KoreanSizePresets.swift */,
+				A20000000000000000000013 /* BodyMeasurement.swift */,
+				A20000000000000000000014 /* AppDataStore.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		A50000000000000000000007 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000015 /* HomeView.swift */,
+				A20000000000000000000016 /* BodyProfileView.swift */,
+				A20000000000000000000017 /* MeasureView.swift */,
+				A20000000000000000000018 /* GarmentListView.swift */,
+				A20000000000000000000019 /* GarmentEditView.swift */,
+				A20000000000000000000020 /* TryOnView.swift */,
+			);
+			path = Views;
 			sourceTree = "<group>";
 		};
 		A50000000000000000000005 /* Products */ = {
@@ -162,6 +211,17 @@
 				A10000000000000000000004 /* BodySessionController.swift in Sources */,
 				A10000000000000000000005 /* GarmentMeshBuilder.swift in Sources */,
 				A10000000000000000000006 /* JointMap.swift in Sources */,
+				A10000000000000000000010 /* Models.swift in Sources */,
+				A10000000000000000000011 /* FitCalculator.swift in Sources */,
+				A10000000000000000000012 /* KoreanSizePresets.swift in Sources */,
+				A10000000000000000000013 /* BodyMeasurement.swift in Sources */,
+				A10000000000000000000014 /* AppDataStore.swift in Sources */,
+				A10000000000000000000015 /* HomeView.swift in Sources */,
+				A10000000000000000000016 /* BodyProfileView.swift in Sources */,
+				A10000000000000000000017 /* MeasureView.swift in Sources */,
+				A10000000000000000000018 /* GarmentListView.swift in Sources */,
+				A10000000000000000000019 /* GarmentEditView.swift in Sources */,
+				A10000000000000000000020 /* TryOnView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -203,18 +263,16 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FittingRoom/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "피팅룸";
-				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = NO;
-				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fittingroom.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -230,7 +288,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FittingRoom/Info.plist;
@@ -239,7 +297,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fittingroom.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
