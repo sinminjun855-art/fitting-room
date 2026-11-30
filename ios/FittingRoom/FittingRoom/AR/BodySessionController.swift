@@ -102,7 +102,7 @@ final class BodySessionController: NSObject, ObservableObject {
     }
     presentMovingPhoto()
     if garmentEntity != nil {
-      placeDetail = "받은 옷 모양을 유지한 채 몸 움직임만 따라갑니다."
+      placeDetail = "받은 사진을 그대로 띄우고, 각 부위가 관절을 따라 움직입니다."
       return true
     }
     placeDetail = "사진은 받아 두었지만 아직 화면에 올리지 못했습니다."
@@ -121,8 +121,8 @@ final class BodySessionController: NSObject, ObservableObject {
       garmentTexture = nil
       return false
     }
-    let prepared = fromIkawn ? garmentComposite(rotateCounterClockwise(image)) : image
-    guard let cgImage = rasterized(prepared, opaque: !fromIkawn) else {
+    let prepared = fromIkawn ? rotateCounterClockwise(image) : image
+    guard let cgImage = rasterized(prepared, opaque: true) else {
       garmentTexture = nil
       return false
     }
@@ -146,231 +146,6 @@ final class BodySessionController: NSObject, ObservableObject {
       ctx.cgContext.rotate(by: -.pi / 2)
       image.draw(in: CGRect(x: 0, y: 0, width: image.size.width, height: image.size.height))
     }
-  }
-
-  /// 보낸 사진과 받은 사진을 비교해, 실제로 바뀐 옷 픽셀만 남긴다. 관절 다각형으로 자르지 않는다.
-  private func garmentComposite(_ worn: UIImage) -> UIImage {
-    guard let base = capturedPerson else { return worn }
-    let canvas = base.size
-    guard canvas.width > 2, canvas.height > 2 else { return worn }
-    let aligned = aspectFilled(worn, canvas: canvas)
-    let hull = expandedHull(in: canvas)
-    if let masked = changedGarment(base: base, worn: aligned, canvas: canvas, hull: hull) {
-      return masked
-    }
-    return clipToHull(aligned, canvas: canvas, hull: hull)
-  }
-
-  private func aspectFilled(_ image: UIImage, canvas: CGSize) -> UIImage {
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    format.opaque = true
-    let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
-    return renderer.image { ctx in
-      UIColor.black.setFill()
-      ctx.fill(CGRect(origin: .zero, size: canvas))
-      let scale = max(canvas.width / max(image.size.width, 1), canvas.height / max(image.size.height, 1))
-      let drawSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-      let origin = CGPoint(x: (canvas.width - drawSize.width) / 2, y: (canvas.height - drawSize.height) / 2)
-      image.draw(in: CGRect(origin: origin, size: drawSize))
-    }
-  }
-
-  private func regionJoints() -> [BodyJoint] {
-    switch category {
-    case .bottom:
-      return [.leftHip, .rightHip, .leftKnee, .rightKnee, .leftFoot, .rightFoot]
-    case .dress:
-      return [.neck, .leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftHand, .rightHand, .leftHip, .rightHip, .leftKnee, .rightKnee, .leftFoot, .rightFoot]
-    default:
-      return [.neck, .leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftHand, .rightHand, .leftHip, .rightHip]
-    }
-  }
-
-  private func expandedHull(in canvas: CGSize) -> [CGPoint] {
-    let points = regionJoints().compactMap { joint -> CGPoint? in
-      guard let norm = photoPoseNorm[joint] else { return nil }
-      return CGPoint(x: norm.x * canvas.width, y: norm.y * canvas.height)
-    }
-    let hull = convexHull(points)
-    guard hull.count >= 3 else { return hull }
-    let center = hull.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
-    let count = CGFloat(hull.count)
-    let mid = CGPoint(x: center.x / count, y: center.y / count)
-    return hull.map { point in
-      CGPoint(x: mid.x + (point.x - mid.x) * 1.42, y: mid.y + (point.y - mid.y) * 1.42)
-    }
-  }
-
-  private func convexHull(_ points: [CGPoint]) -> [CGPoint] {
-    let sorted = points.sorted { lhs, rhs in
-      lhs.x == rhs.x ? lhs.y < rhs.y : lhs.x < rhs.x
-    }
-    guard sorted.count >= 3 else { return sorted }
-    func cross(_ origin: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
-      (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x)
-    }
-    var lower: [CGPoint] = []
-    for point in sorted {
-      while lower.count >= 2, cross(lower[lower.count - 2], lower[lower.count - 1], point) <= 0 {
-        lower.removeLast()
-      }
-      lower.append(point)
-    }
-    var upper: [CGPoint] = []
-    for point in sorted.reversed() {
-      while upper.count >= 2, cross(upper[upper.count - 2], upper[upper.count - 1], point) <= 0 {
-        upper.removeLast()
-      }
-      upper.append(point)
-    }
-    lower.removeLast()
-    upper.removeLast()
-    return lower + upper
-  }
-
-  private func contains(_ point: CGPoint, hull: [CGPoint]) -> Bool {
-    guard hull.count >= 3 else { return true }
-    var inside = false
-    var previous = hull[hull.count - 1]
-    for current in hull {
-      let crosses = (current.y > point.y) != (previous.y > point.y)
-      let x = (previous.x - current.x) * (point.y - current.y) / (previous.y - current.y + 0.0001) + current.x
-      if crosses, point.x < x {
-        inside.toggle()
-      }
-      previous = current
-    }
-    return inside
-  }
-
-  /// 피부·배경처럼 거의 그대로인 픽셀은 지우고, 니트처럼 크게 바뀐 픽셀만 남긴다.
-  private func changedGarment(base: UIImage, worn: UIImage, canvas: CGSize, hull: [CGPoint]) -> UIImage? {
-    let width = Int(canvas.width.rounded(.down))
-    let height = Int(canvas.height.rounded(.down))
-    guard width > 2, height > 2,
-          let before = bitmap(base, width: width, height: height),
-          var after = bitmap(worn, width: width, height: height)
-    else { return nil }
-    var alpha = [UInt8](repeating: 0, count: width * height)
-    var kept = 0
-    for y in 0..<height {
-      for x in 0..<width {
-        let topLeft = CGPoint(x: CGFloat(x), y: CGFloat(y))
-        guard contains(topLeft, hull: hull) else { continue }
-        let pixel = ((height - 1 - y) * width + x) * 4
-        let distance = max(
-          abs(Int(before[pixel]) - Int(after[pixel])),
-          abs(Int(before[pixel + 1]) - Int(after[pixel + 1])),
-          abs(Int(before[pixel + 2]) - Int(after[pixel + 2]))
-        )
-        guard distance > 46 else { continue }
-        let strength = min(255, (distance - 46) * 6)
-        alpha[y * width + x] = UInt8(strength)
-        kept += 1
-      }
-    }
-    guard kept > width * height / 80 else { return nil }
-    blurAlpha(&alpha, width: width, height: height, radius: 2)
-    for index in alpha.indices where alpha[index] < 36 {
-      alpha[index] = 0
-    }
-    for y in 0..<height {
-      for x in 0..<width {
-        let pixel = ((height - 1 - y) * width + x) * 4
-        let cover = Float(alpha[y * width + x]) / 255
-        after[pixel] = UInt8(Float(after[pixel]) * cover)
-        after[pixel + 1] = UInt8(Float(after[pixel + 1]) * cover)
-        after[pixel + 2] = UInt8(Float(after[pixel + 2]) * cover)
-        after[pixel + 3] = alpha[y * width + x]
-      }
-    }
-    return image(from: after, width: width, height: height)
-  }
-
-  private func blurAlpha(_ alpha: inout [UInt8], width: Int, height: Int, radius: Int) {
-    var horizontal = alpha
-    for y in 0..<height {
-      for x in 0..<width {
-        var sum = 0
-        var count = 0
-        for offset in -radius...radius {
-          let sample = min(width - 1, max(0, x + offset))
-          sum += Int(alpha[y * width + sample])
-          count += 1
-        }
-        horizontal[y * width + x] = UInt8(sum / count)
-      }
-    }
-    for x in 0..<width {
-      for y in 0..<height {
-        var sum = 0
-        var count = 0
-        for offset in -radius...radius {
-          let sample = min(height - 1, max(0, y + offset))
-          sum += Int(horizontal[sample * width + x])
-          count += 1
-        }
-        alpha[y * width + x] = UInt8(sum / count)
-      }
-    }
-  }
-
-  private func clipToHull(_ image: UIImage, canvas: CGSize, hull: [CGPoint]) -> UIImage {
-    guard hull.count >= 3 else { return image }
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    format.opaque = false
-    let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
-    return renderer.image { ctx in
-      let path = UIBezierPath()
-      path.move(to: hull[0])
-      for point in hull.dropFirst() { path.addLine(to: point) }
-      path.close()
-      ctx.cgContext.addPath(path.cgPath)
-      ctx.cgContext.clip()
-      image.draw(in: CGRect(origin: .zero, size: canvas))
-    }
-  }
-
-  private func bitmap(_ image: UIImage, width: Int, height: Int) -> [UInt8]? {
-    guard let cgImage = image.cgImage else { return nil }
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    let wrote = bytes.withUnsafeMutableBytes { raw -> Bool in
-      guard let context = CGContext(
-        data: raw.baseAddress,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) else { return false }
-      context.interpolationQuality = .high
-      context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-      return true
-    }
-    return wrote ? bytes : nil
-  }
-
-  private func image(from bytes: [UInt8], width: Int, height: Int) -> UIImage? {
-    let data = Data(bytes)
-    guard let provider = CGDataProvider(data: data as CFData),
-          let cgImage = CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-          )
-    else { return nil }
-    return UIImage(cgImage: cgImage, scale: 1, orientation: .up)
   }
 
   /// 받은 JPEG의 방향을 픽셀에 구워서 RealityKit이 그대로 붙이게 한다.
@@ -519,7 +294,7 @@ final class BodySessionController: NSObject, ObservableObject {
 
   }
 
-  /// 받은 사진 전체를 현재 화면 앞에 두고, 촬영 뒤 움직인 만큼만 픽셀을 옮긴다.
+  /// 받은 사진을 화면 그대로 앞에 두고, 촬영 뒤 각 관절이 움직인 만큼 그 부위를 옮긴다.
   private func presentMovingPhoto() {
     guard let texture = garmentTexture, let frame = arView.session.currentFrame, arView.bounds.width > 2 else { return }
     let viewport = arView.bounds.size
@@ -530,8 +305,7 @@ final class BodySessionController: NSObject, ObservableObject {
       viewport: viewport,
       texture: texture,
       rest: rest,
-      current: current,
-      category: category
+      current: current
     ) else { return }
     let anchor = ensureCameraScreen()
     anchor.addChild(mesh)
