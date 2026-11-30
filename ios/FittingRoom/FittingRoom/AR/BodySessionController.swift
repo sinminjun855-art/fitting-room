@@ -276,28 +276,39 @@ final class BodySessionController: NSObject, ObservableObject {
       return nil
     }
     let viewport = arView.bounds.size
-    var valid: [(ARBodyAnchor, Float)] = []
+    var valid: [(body: ARBodyAnchor, span: Float, frontal: Bool)] = []
     var rejection = "머리부터 발끝까지, 거울 속 정면이 나오게 서 주세요."
     for body in bodies {
       guard let joints = JointSnapshot.from(bodyAnchor: body) else { continue }
       let check = frameCheck(body: body, joints: joints, frame: frame, viewport: viewport, camera: camera)
-      if check.ok, let span = check.span {
-        valid.append((body, span))
+      if check.ok {
+        valid.append((body, check.span ?? 0, check.frontal))
       } else {
         rejection = check.note
       }
     }
-    guard let best = valid.max(by: { $0.1 < $1.1 })?.0 else {
+    guard var best = valid.max(by: { lhs, rhs in
+      if lhs.frontal != rhs.frontal { return !lhs.frontal && rhs.frontal }
+      return lhs.span < rhs.span
+    }) else {
       framingNote = rejection
       return nil
     }
-    framingNote = "정면 전신이 잡혔습니다. 이 상태에서 한 장만 보냅니다."
-    if trackedBodyID != best.identifier {
+    if let id = trackedBodyID, let current = valid.first(where: { $0.body.identifier == id }) {
+      if current.frontal || !best.frontal {
+        best = current
+      }
+    }
+    framingNote = best.frontal
+      ? "정면 전신이 잡혔습니다. 이 상태에서 한 장만 보냅니다."
+      : "몸은 잡혔습니다. 거울 속 가슴이 카메라를 보게 서 주세요."
+    let chosen = best.body
+    if trackedBodyID != chosen.identifier {
       stabilizer.reset()
-      trackedBodyID = best.identifier
+      trackedBodyID = chosen.identifier
     }
     lastTrackedAt = CACurrentMediaTime()
-    return best
+    return chosen
   }
 
   private func frameCheck(
@@ -306,63 +317,44 @@ final class BodySessionController: NSObject, ObservableObject {
     frame: ARFrame,
     viewport: CGSize,
     camera: simd_float4x4?
-  ) -> (ok: Bool, note: String, span: Float?) {
-    func screen(_ joint: BodyJoint) -> CGPoint? {
-      guard let local = joints.point(joint) else { return nil }
-      let world = body.transform * SIMD4<Float>(local.x, local.y, local.z, 1)
-      let point = frame.camera.projectPoint(
-        SIMD3(world.x, world.y, world.z),
-        orientation: .portrait,
-        viewportSize: viewport
-      )
-      guard point.x.isFinite, point.y.isFinite else { return nil }
-      return point
-    }
+  ) -> (ok: Bool, note: String, span: Float?, frontal: Bool) {
     guard
-      let head = screen(.head),
-      let leftShoulder = screen(.leftShoulder),
-      let rightShoulder = screen(.rightShoulder),
-      let leftHip = screen(.leftHip),
-      let rightHip = screen(.rightHip),
-      let leftFoot = screen(.leftFoot),
-      let rightFoot = screen(.rightFoot)
+      let leftShoulder = joints.point(.leftShoulder),
+      let rightShoulder = joints.point(.rightShoulder),
+      let leftHip = joints.point(.leftHip) ?? joints.point(.hips),
+      let rightHip = joints.point(.rightHip) ?? joints.point(.hips)
     else {
-      return (false, "머리, 어깨, 골반, 발이 모두 보여야 합니다. 거울 테두리가 아니라 사람 전신을 비추세요.", nil)
+      return (false, "어깨와 골반이 보여야 합니다. 전신이 나오게 서 주세요.", nil, false)
     }
-    let shoulderY = (leftShoulder.y + rightShoulder.y) / 2
-    let hipY = (leftHip.y + rightHip.y) / 2
-    let footY = max(leftFoot.y, rightFoot.y)
-    let shoulderWidth = hypot(rightShoulder.x - leftShoulder.x, rightShoulder.y - leftShoulder.y)
-    let span = footY - head.y
-    if head.y > shoulderY - 8 || shoulderY > hipY - 12 || hipY > footY - 20 {
-      return (false, "관절 순서가 사람이 아닙니다. 거울 테두리에 붙은 점은 무시합니다.", nil)
+    let shoulderY = (leftShoulder.y + rightShoulder.y) * 0.5
+    let hipY = (leftHip.y + rightHip.y) * 0.5
+    let shoulderMeters = simd_length(rightShoulder - leftShoulder)
+    if let head = joints.point(.head), head.y < shoulderY + 0.02 {
+      return (false, "관절 순서가 사람이 아닙니다. 거울 테두리에 붙은 점은 무시합니다.", nil, false)
     }
-    if head.y < viewport.height * 0.02 || footY > viewport.height * 0.98 {
-      return (false, "머리나 발이 화면 밖으로 잘렸습니다. 폰을 움직여 전신을 넣으세요.", nil)
+    if shoulderY < hipY + 0.06 {
+      return (false, "관절 순서가 사람이 아닙니다. 거울 테두리에 붙은 점은 무시합니다.", nil, false)
     }
-    if span < viewport.height * 0.62 {
-      return (false, "사람이 화면에서 너무 작거나 하체만 보입니다. 머리부터 발끝까지 키우세요.", nil)
+    if shoulderMeters < 0.08 || shoulderMeters > 0.9 {
+      return (false, "어깨 간격이 사람 비율이 아닙니다.", nil, false)
     }
-    if shoulderWidth < viewport.width * 0.12 || shoulderWidth > viewport.width * 0.62 {
-      return (false, "어깨 폭이 사람 비율이 아닙니다. 거울 프레임이 아니라 몸을 비추세요.", nil)
+    if let leftFoot = joints.point(.leftFoot), let rightFoot = joints.point(.rightFoot),
+       leftFoot.y > hipY + 0.05, rightFoot.y > hipY + 0.05 {
+      return (false, "발이 골반보다 위에 있습니다.", nil, false)
     }
-    guard let left = joints.point(.leftShoulder), let right = joints.point(.rightShoulder) else {
-      return (false, "어깨를 읽지 못했습니다.", nil)
-    }
-    let shoulderMeters = simd_length(right - left)
-    if shoulderMeters < 0.22 || shoulderMeters > 0.62 {
-      return (false, "어깨 간격이 비정상입니다. 거울면이 아니라 사람 몸에 점이 있어야 합니다.", nil)
-    }
+    var frontal = true
     if let camera {
       let cam = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
       let hip = SIMD3<Float>(body.transform.columns.3.x, body.transform.columns.3.y, body.transform.columns.3.z)
-      let chest = simd_normalize(-SIMD3<Float>(body.transform.columns.2.x, body.transform.columns.2.y, body.transform.columns.2.z))
-      let facing = simd_dot(chest, simd_normalize(cam - hip))
-      if facing < 0.35 {
-        return (false, "정면이 아닙니다. 거울 속 가슴이 카메라를 보게 돌아서세요.", nil)
-      }
+      let toward = simd_normalize(cam - hip)
+      let chest = SIMD3<Float>(body.transform.columns.2.x, body.transform.columns.2.y, body.transform.columns.2.z)
+      let facing = max(simd_dot(-chest, toward), simd_dot(chest, toward))
+      frontal = facing > 0.12
     }
-    return (true, "정면 전신", Float(span))
+    _ = frame
+    _ = viewport
+    let top = joints.point(.head)?.y ?? joints.point(.neck)?.y ?? shoulderY
+    return (true, "전신", top - hipY, frontal)
   }
 
   func capturePlacementFrame() -> (image: UIImage, map: WearUVMap)? {
