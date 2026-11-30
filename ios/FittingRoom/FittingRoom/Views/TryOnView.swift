@@ -241,7 +241,7 @@ struct TryOnView: View {
         lengthScale: length
       )
       note = placed
-        ? "\(summary). 입은 사진의 옷 구간을 고정한 점에 붙였습니다."
+        ? "\(summary). 받은 사진이 화면을 덮고, 고른 부위만 바뀐 채 모션을 따라 움직입니다."
         : "\(summary). \(session.placeDetail ?? "사진은 받았고, 점이 보이면 이어서 붙입니다.")"
     } catch {
       note = error.localizedDescription

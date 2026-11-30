@@ -52,7 +52,16 @@ enum FitCalculator {
     case .short, .unknown: width = ""
     }
     let length = lengthEnglish(result, body: body, category: category, size: size)
-    var order = "Replace only the current \(piece) with the garment in the reference image."
+    let orderStart: String
+    switch category {
+    case .top, .outer:
+      orderStart = "Change only the upper-body garment. Leave the pants, legs, shoes, face, hair, and hands untouched."
+    case .bottom:
+      orderStart = "Change only the lower-body garment. Leave the shirt, arms, face, hair, and hands untouched."
+    case .dress:
+      orderStart = "Change only the dress. Leave the face, hair, hands, and shoes untouched."
+    }
+    var order = orderStart + " Use the garment in the reference image as the \(piece)."
     var changes: [String] = []
     if !width.isEmpty { changes.append("the fit \(width)") }
     if !length.isEmpty { changes.append("the length \(length)") }

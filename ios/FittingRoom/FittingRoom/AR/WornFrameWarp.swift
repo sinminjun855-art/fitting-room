@@ -105,10 +105,13 @@ enum WornFrameWarp {
         let u = Float(col) / Float(columns)
         let uv = SIMD2<Float>(u, v)
         let placed = warp(uv, controls: controls)
-        let pixel = CGPoint(x: CGFloat(placed.x) * viewport.width, y: CGFloat(placed.y) * viewport.height)
-        guard let world = onPlane(frame: frame, viewport: viewport, point: pixel) else { return nil }
         line.append(UInt32(positions.count))
-        positions.append(world)
+        positions.append(cameraPoint(placed.x, placed.y, projection: frame.camera.projectionMatrix(
+          for: .portrait,
+          viewportSize: viewport,
+          zNear: 0.05,
+          zFar: 5
+        )))
         uvs.append(SIMD2(u, 1 - v))
       }
       ids.append(line)
@@ -137,6 +140,17 @@ enum WornFrameWarp {
     guard weight > 0 else { return uv }
     let moved = uv + acc / weight
     return SIMD2(min(0.99, max(0.01, moved.x)), min(0.99, max(0.01, moved.y)))
+  }
+
+  /// 화면보다 크게 깔아 카메라가 가장자리로 비치지 않게 한다. 좌표는 카메라 로컬이다.
+  private static func cameraPoint(_ sx: Float, _ sy: Float, projection: simd_float4x4) -> SIMD3<Float> {
+    let cover: Float = 1.28
+    let depth: Float = 0.55
+    let ndcX = (sx * 2 - 1) * cover
+    let ndcY = (1 - sy * 2) * cover
+    let xScale = max(abs(projection.columns.0.x), 0.01)
+    let yScale = max(abs(projection.columns.1.y), 0.01)
+    return SIMD3(ndcX * depth / xScale, ndcY * depth / yScale, -depth)
   }
 
   private static func onPlane(frame: ARFrame, viewport: CGSize, point: CGPoint) -> SIMD3<Float>? {
@@ -386,7 +400,7 @@ enum WornFrameWarp {
     texture: TextureResource
   ) -> ModelEntity? {
     guard positions.count >= 3, positions.count == uvs.count, indices.count >= 3 else { return nil }
-    guard positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && abs($0.x) < 6 && abs($0.y) < 6 && abs($0.z) < 6 }) else {
+    guard positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && abs($0.x) < 30 && abs($0.y) < 30 && abs($0.z) < 30 }) else {
       return nil
     }
     var descriptor = MeshDescriptor(name: "worn-video")

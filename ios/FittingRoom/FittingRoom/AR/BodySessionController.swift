@@ -35,6 +35,7 @@ final class BodySessionController: NSObject, ObservableObject {
   @Published var photoPlaying = false
   private var photoPoseNorm: [BodyJoint: CGPoint] = [:]
   private var photoArkitNorm: [BodyJoint: CGPoint] = [:]
+  private var capturedPerson: UIImage?
   private var lockHipMid = CGPoint(x: 0.5, y: 0.52)
   private var lockHipSpan: CGFloat = 0.12
   private var frameBusy = false
@@ -86,7 +87,7 @@ final class BodySessionController: NSObject, ObservableObject {
     self.widthScale = max(0.82, min(1.45, widthScale))
     self.lengthScale = max(0.85, min(1.35, lengthScale))
     wearMap = map
-    guard setWornImage(image) else {
+    guard setWornImage(image, fromIkawn: true) else {
       placeDetail = "받은 사진을 화면에 올리지 못했습니다."
       return false
     }
@@ -114,8 +115,13 @@ final class BodySessionController: NSObject, ObservableObject {
   }
 
   @discardableResult
-  func setWornImage(_ image: UIImage?) -> Bool {
-    guard let image, let cgImage = rasterized(image) else {
+  func setWornImage(_ image: UIImage?, fromIkawn: Bool = false) -> Bool {
+    guard let image else {
+      garmentTexture = nil
+      return false
+    }
+    let prepared = fromIkawn ? garmentComposite(rotateCounterClockwise(image)) : image
+    guard let cgImage = rasterized(prepared) else {
       garmentTexture = nil
       return false
     }
@@ -125,6 +131,81 @@ final class BodySessionController: NSObject, ObservableObject {
     }
     garmentTexture = texture
     return true
+  }
+
+  /// 받은 사진은 화면에서 시계 방향으로 90도 돌아가 있다. 픽셀을 되돌려 둔다.
+  private func rotateCounterClockwise(_ image: UIImage) -> UIImage {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let size = CGSize(width: image.size.height, height: image.size.width)
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    return renderer.image { ctx in
+      ctx.cgContext.translateBy(x: 0, y: size.height)
+      ctx.cgContext.rotate(by: -.pi / 2)
+      image.draw(in: CGRect(x: 0, y: 0, width: image.size.width, height: image.size.height))
+    }
+  }
+
+  /// 상의는 상체, 하의는 하체만 받은 사진으로 바꾸고 나머지는 보내기 전 사진을 유지한다.
+  private func garmentComposite(_ worn: UIImage) -> UIImage {
+    guard let base = capturedPerson else { return worn }
+    let canvas = base.size
+    guard canvas.width > 2, canvas.height > 2 else { return worn }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
+    return renderer.image { ctx in
+      base.draw(in: CGRect(origin: .zero, size: canvas))
+      ctx.cgContext.saveGState()
+      ctx.cgContext.addPath(garmentPath(in: canvas))
+      ctx.cgContext.clip()
+      let scale = max(canvas.width / max(worn.size.width, 1), canvas.height / max(worn.size.height, 1))
+      let drawSize = CGSize(width: worn.size.width * scale, height: worn.size.height * scale)
+      let origin = CGPoint(x: (canvas.width - drawSize.width) / 2, y: (canvas.height - drawSize.height) / 2)
+      worn.draw(in: CGRect(origin: origin, size: drawSize))
+      ctx.cgContext.restoreGState()
+    }
+  }
+
+  private func garmentPath(in canvas: CGSize) -> CGPath {
+    func at(_ joint: BodyJoint, _ fallback: CGPoint) -> CGPoint {
+      let norm = photoPoseNorm[joint] ?? fallback
+      return CGPoint(x: norm.x * canvas.width, y: norm.y * canvas.height)
+    }
+    let neck = at(.neck, CGPoint(x: 0.50, y: 0.24))
+    let leftShoulder = at(.leftShoulder, CGPoint(x: 0.42, y: 0.28))
+    let rightShoulder = at(.rightShoulder, CGPoint(x: 0.58, y: 0.28))
+    let leftElbow = at(.leftElbow, CGPoint(x: 0.36, y: 0.40))
+    let rightElbow = at(.rightElbow, CGPoint(x: 0.64, y: 0.40))
+    let leftHand = at(.leftHand, CGPoint(x: 0.34, y: 0.50))
+    let rightHand = at(.rightHand, CGPoint(x: 0.66, y: 0.50))
+    let leftHip = at(.leftHip, CGPoint(x: 0.44, y: 0.52))
+    let rightHip = at(.rightHip, CGPoint(x: 0.56, y: 0.52))
+    let leftKnee = at(.leftKnee, CGPoint(x: 0.45, y: 0.70))
+    let rightKnee = at(.rightKnee, CGPoint(x: 0.55, y: 0.70))
+    let leftFoot = at(.leftFoot, CGPoint(x: 0.46, y: 0.88))
+    let rightFoot = at(.rightFoot, CGPoint(x: 0.54, y: 0.88))
+    let center = CGPoint(x: (leftHip.x + rightHip.x) * 0.5, y: (leftShoulder.y + leftHip.y) * 0.5)
+    func grow(_ point: CGPoint, _ amount: CGFloat) -> CGPoint {
+      CGPoint(x: center.x + (point.x - center.x) * amount, y: center.y + (point.y - center.y) * amount)
+    }
+    let path = UIBezierPath()
+    let ring: [CGPoint]
+    switch category {
+    case .bottom:
+      ring = [leftHip, leftKnee, leftFoot, rightFoot, rightKnee, rightHip].map { grow($0, 1.18) }
+    case .dress:
+      ring = [neck, leftShoulder, leftElbow, leftHand, leftFoot, rightFoot, rightHand, rightElbow, rightShoulder].map { grow($0, 1.12) }
+    default:
+      ring = [neck, leftShoulder, leftElbow, leftHand, leftHip, rightHip, rightHand, rightElbow, rightShoulder].map { grow($0, 1.14) }
+    }
+    guard let first = ring.first else { return path.cgPath }
+    path.move(to: first)
+    for point in ring.dropFirst() { path.addLine(to: point) }
+    path.close()
+    return path.cgPath
   }
 
   /// 받은 JPEG의 방향을 픽셀에 구워서 RealityKit이 그대로 붙이게 한다.
@@ -283,9 +364,9 @@ final class BodySessionController: NSObject, ObservableObject {
       rest: rest,
       current: current
     ) else { return }
-    garmentEntity?.removeFromParent()
-    let anchor = ensureVideoAnchor()
+    let anchor = ensureCameraScreen()
     anchor.addChild(mesh)
+    garmentEntity?.removeFromParent()
     garmentEntity = mesh
     photoPlaying = true
   }
@@ -446,6 +527,7 @@ final class BodySessionController: NSObject, ObservableObject {
 
   func capturePlacementFrame() -> (image: UIImage, map: WearUVMap)? {
     guard let shot = snapshotCanvas() else { return nil }
+    capturedPerson = shot.image
     rememberMotionBaseline()
     return shot
   }
@@ -628,10 +710,10 @@ final class BodySessionController: NSObject, ObservableObject {
     }
   }
 
-  private func ensureVideoAnchor() -> AnchorEntity {
+  private func ensureCameraScreen() -> AnchorEntity {
     if let videoAnchor { return videoAnchor }
-    let anchor = AnchorEntity(world: matrix_identity_float4x4)
-    anchor.name = "worn-video"
+    let anchor = AnchorEntity(.camera)
+    anchor.name = "worn-screen"
     arView.scene.addAnchor(anchor)
     videoAnchor = anchor
     return anchor
